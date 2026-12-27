@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rolloutdb_core::{IngestRunRequest, RlExportOptions, RolloutStore, RunFilter};
+use rolloutdb_redact::RedactMode;
 use rolloutdb_server::{build_router, mcp::run_mcp_stdio, seed::seed_demo_data, AppState};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,11 +37,25 @@ enum Commands {
         openai_upstream: String,
         #[arg(long, env = "ANTHROPIC_UPSTREAM", default_value = "https://api.anthropic.com")]
         anthropic_upstream: String,
+        /// On-ingest secret & PII redaction mode: off | audit | redact
+        #[arg(long, env = "ROLLOUTDB_REDACT", default_value = "audit")]
+        redact: String,
+        /// Shorthand flag to enforce on-ingest secret & PII redaction (`--redact redact`)
+        #[arg(long)]
+        redact_pii: bool,
     },
     /// Populate the database with realistic multi-turn SWE/RL trajectories & cache busts
     Seed,
     /// Ingest trajectories from a JSON or JSONL file
-    Ingest { path: PathBuf },
+    Ingest {
+        path: PathBuf,
+        /// On-ingest secret & PII redaction mode: off | audit | redact
+        #[arg(long, env = "ROLLOUTDB_REDACT", default_value = "audit")]
+        redact: String,
+        /// Shorthand flag to enforce on-ingest secret & PII redaction
+        #[arg(long)]
+        redact_pii: bool,
+    },
     /// Execute a read-only SQL or ATQL query
     Query {
         query: String,
@@ -179,7 +194,14 @@ async fn main() -> Result<()> {
             seed,
             openai_upstream,
             anthropic_upstream,
+            redact,
+            redact_pii,
         } => {
+            let mut redact_mode = RedactMode::from_str_opt(&redact)
+                .ok_or_else(|| anyhow::anyhow!("invalid --redact mode '{redact}' (expected off, audit, redact)"))?;
+            if redact_pii {
+                redact_mode = RedactMode::Redact;
+            }
             if seed && store.storage_stats()?.total_runs == 0 {
                 let n = seed_demo_data(&store)?;
                 eprintln!(
@@ -187,7 +209,8 @@ async fn main() -> Result<()> {
                     cli.db.display()
                 );
             }
-            let state = AppState::new(store, openai_upstream, anthropic_upstream);
+            let state = AppState::new(store, openai_upstream, anthropic_upstream)
+                .with_redact_mode(redact_mode);
             let app = build_router(state);
             let addr = format_bind_addr(&host, port);
             let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -196,6 +219,7 @@ async fn main() -> Result<()> {
             eprintln!("  OpenAI Proxy : http://{addr}/v1/chat/completions");
             eprintln!("  Anthropic    : http://{addr}/v1/messages");
             eprintln!("  MCP Endpoint : http://{addr}/mcp");
+            eprintln!("  Redaction    : {}", redact_mode.as_str());
             axum::serve(listener, app)
                 .with_graceful_shutdown(shutdown_signal())
                 .await?;
@@ -204,11 +228,20 @@ async fn main() -> Result<()> {
             let n = seed_demo_data(&store)?;
             println!("Seeded {n} trajectories into {}", cli.db.display());
         }
-        Commands::Ingest { path } => {
+        Commands::Ingest {
+            path,
+            redact,
+            redact_pii,
+        } => {
+            let mut redact_mode = RedactMode::from_str_opt(&redact)
+                .ok_or_else(|| anyhow::anyhow!("invalid --redact mode '{redact}' (expected off, audit, redact)"))?;
+            if redact_pii {
+                redact_mode = RedactMode::Redact;
+            }
             let content = std::fs::read_to_string(&path)?;
             let reqs = parse_ingest_file(&content)?;
-            let res = store.ingest_runs_batch(reqs)?;
-            println!("Ingested {} runs.", res.len());
+            let res = store.ingest_runs_batch_with_redact(reqs, redact_mode)?;
+            println!("Ingested {} runs (redact={}).", res.len(), redact_mode.as_str());
         }
         Commands::Query { query, json } => {
             let res = store.execute_atql(&query, None)?;

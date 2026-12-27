@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 rolloutdb-core = { path = "../rolloutdb-core" }
+rolloutdb-redact = { path = "../rolloutdb-redact" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

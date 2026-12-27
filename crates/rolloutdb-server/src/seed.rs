@@ -12,6 +12,7 @@ use chrono::{Duration, Utc};
 use rolloutdb_core::{
     IngestRunRequest, Message, RolloutStore, RunStatus, StepInput, StepKind, ToolCall,
 };
+use rolloutdb_redact::RedactMode;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -369,6 +370,25 @@ pub fn seed_demo_data(store: &RolloutStore) -> rolloutdb_core::Result<usize> {
     let count = runs.len();
     store.ingest_runs_batch(runs)?;
 
+    // Ingest 1 demo run through `RedactMode::Redact` so Redaction Audit shows scrubbed findings
+    // (using AWS official documentation placeholder key — zero real secrets anywhere!)
+    let mut red_run = build_swe_trajectory(
+        "run_sec_redacted_01",
+        "infra-secrets-04",
+        "infra-secrets-04 • env leak auto-redacted",
+        "gpt-4o",
+        true,
+        BustScenario::Clean,
+        5,
+    );
+    if let Some(s) = red_run.steps.get_mut(2) {
+        s.output_text = Some(
+            "Loaded staging .env: AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE, OWNER_EMAIL=oncall@acme-staging.io"
+                .into(),
+        );
+    }
+    store.ingest_run_with_redact(red_run, RedactMode::Redact)?;
+
     // Attach verifier eval records
     store.add_eval(
         "run_django_pass_01",
@@ -400,5 +420,5 @@ pub fn seed_demo_data(store: &RolloutStore) -> rolloutdb_core::Result<usize> {
         Some("fork_django_recovery_01".into()),
     )?;
 
-    Ok(count + 1)
+    Ok(count + 2)
 }

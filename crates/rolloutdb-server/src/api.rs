@@ -1,6 +1,6 @@
 use crate::AppState;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -8,6 +8,7 @@ use futures_util::stream::Stream;
 use rolloutdb_core::{
     IngestRunRequest, RlExportOptions, RolloutError, RolloutStore, RunFilter, RunStatus, StepInput,
 };
+use rolloutdb_redact::RedactMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
@@ -131,23 +132,55 @@ pub enum IngestPayload {
     Batch(Vec<IngestRunRequest>),
 }
 
+/// Resolve effective redaction mode for a request:
+/// - Server's configured `server_floor` acts as a monotonic security floor (`Off < Audit < Redact`):
+///   untrusted HTTP clients may ESCALATE (e.g. `audit -> redact`), NEVER downgrade!
+/// - Unrecognized `x-rolloutdb-redact` header values fail loudly with `400 Bad Request`.
+pub fn resolve_redact_mode(
+    headers: &HeaderMap,
+    server_floor: RedactMode,
+) -> Result<RedactMode, RolloutError> {
+    let Some(raw) = headers.get("x-rolloutdb-redact") else {
+        return Ok(server_floor);
+    };
+    let s = raw
+        .to_str()
+        .map_err(|_| RolloutError::InvalidInput("invalid UTF-8 in x-rolloutdb-redact header".into()))?;
+    if s.trim().is_empty() {
+        return Ok(server_floor);
+    }
+    let requested = RedactMode::from_str_opt(s).ok_or_else(|| {
+        RolloutError::InvalidInput(format!(
+            "unrecognized x-rolloutdb-redact value '{s}' (expected off, audit, or redact)"
+        ))
+    })?;
+    Ok(server_floor.max(requested))
+}
+
 pub async fn ingest_runs(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<IngestPayload>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let mode = resolve_redact_mode(&headers, state.default_redact_mode)?;
     match payload {
         IngestPayload::Single(req) => {
-            let summary = run_blocking(state.store.clone(), move |s| s.ingest_run(*req)).await?;
+            let summary = run_blocking(state.store.clone(), move |s| {
+                s.ingest_run_with_redact(*req, mode)
+            })
+            .await?;
             state.emit(
                 "run_ingested",
                 &summary.run_id,
                 format!("Ingested {} ({} steps)", summary.name, summary.step_count),
             );
-            Ok((StatusCode::CREATED, Json(json!({ "run": summary }))))
+            Ok((StatusCode::CREATED, Json(json!({ "run": summary, "redact_mode": mode.as_str() }))))
         }
         IngestPayload::Batch(reqs) => {
-            let summaries =
-                run_blocking(state.store.clone(), move |s| s.ingest_runs_batch(reqs)).await?;
+            let summaries = run_blocking(state.store.clone(), move |s| {
+                s.ingest_runs_batch_with_redact(reqs, mode)
+            })
+            .await?;
             for r in summaries.iter().take(20) {
                 state.emit(
                     "run_ingested",
@@ -157,7 +190,7 @@ pub async fn ingest_runs(
             }
             Ok((
                 StatusCode::CREATED,
-                Json(json!({ "runs": summaries, "count": summaries.len() })),
+                Json(json!({ "runs": summaries, "count": summaries.len(), "redact_mode": mode.as_str() })),
             ))
         }
     }
@@ -234,18 +267,19 @@ fn default_proj() -> String {
 pub async fn append_step(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<AppendStepBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let mode = resolve_redact_mode(&headers, state.default_redact_mode)?;
     let id_clone = id.clone();
-    let step_name = body.step.name.clone();
-    let span_id = run_blocking(state.store.clone(), move |s| {
-        s.append_step(&id_clone, &body.project, body.step)
+    let (span_id, scrubbed_name) = run_blocking(state.store.clone(), move |s| {
+        s.append_step_with_redact(&id_clone, &body.project, body.step, mode, false)
     })
     .await?;
     state.emit(
         "step_appended",
         &id,
-        format!("Appended step '{step_name}' to {id}"),
+        format!("Appended step '{scrubbed_name}' to {id}"),
     );
     Ok((
         StatusCode::CREATED,
@@ -264,11 +298,13 @@ pub struct AddEvalBody {
 pub async fn add_eval(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<AddEvalBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let mode = resolve_redact_mode(&headers, state.default_redact_mode)?;
     let id_clone = id.clone();
     let rec = run_blocking(state.store.clone(), move |s| {
-        s.add_eval(&id_clone, &body.name, body.score, body.passed, body.reason)
+        s.add_eval_with_redact(&id_clone, &body.name, body.score, body.passed, body.reason, mode)
     })
     .await?;
     Ok((
@@ -402,6 +438,26 @@ pub async fn top_errors(
     })
     .await?;
     Ok(Json(json!({ "clusters": clusters, "count": clusters.len() })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RedactionsQuery {
+    pub run_id: Option<String>,
+    pub limit: Option<u32>,
+}
+
+pub async fn get_redactions(
+    State(state): State<AppState>,
+    Query(q): Query<RedactionsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let summary = run_blocking(state.store.clone(), move |s| {
+        s.redaction_audit(
+            q.run_id.as_deref().filter(|v| !v.is_empty()),
+            q.limit.unwrap_or(100),
+        )
+    })
+    .await?;
+    Ok(Json(serde_json::to_value(summary).map_err(RolloutError::Json)?))
 }
 
 #[derive(Debug, Deserialize)]

@@ -9,6 +9,7 @@ use axum::routing::{delete, get, patch, post};
 use axum::Router;
 use chrono::{DateTime, Utc};
 use rolloutdb_core::RolloutStore;
+use rolloutdb_redact::RedactMode;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub openai_upstream: String,
     pub anthropic_upstream: String,
+    pub default_redact_mode: RedactMode,
 }
 
 fn normalize_upstream(url: &str) -> String {
@@ -62,7 +64,13 @@ impl AppState {
             http_client,
             openai_upstream: normalize_upstream(&openai_upstream),
             anthropic_upstream: normalize_upstream(&anthropic_upstream),
+            default_redact_mode: RedactMode::Audit,
         }
+    }
+
+    pub fn with_redact_mode(mut self, mode: RedactMode) -> Self {
+        self.default_redact_mode = mode;
+        self
     }
 
     pub fn emit(&self, kind: &str, run_id: &str, summary: impl Into<String>) {
@@ -112,6 +120,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/diff", get(api::diff_runs))
         .route("/api/v1/diverge", get(api::diverge_runs))
         .route("/api/v1/top-errors", get(api::top_errors))
+        .route("/api/v1/redactions", get(api::get_redactions))
         .route("/api/v1/export", post(api::export_data))
         .route("/api/v1/stream", get(api::sse_stream))
         // Drop-In Transparent LLM Proxy

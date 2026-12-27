@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 rolloutdb-core = { path = "../rolloutdb-core" }
+rolloutdb-redact = { path = "../rolloutdb-redact" }
 rolloutdb-server = { path = "../rolloutdb-server" }
 serde.workspace = true
 serde_json.workspace = true

@@ -280,6 +280,28 @@ pub struct FtsHit {
     pub bm25_score: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedactionEventRecord {
+    pub event_id: String,
+    pub run_id: String,
+    pub span_id: Option<String>,
+    pub rule_name: String,
+    pub category: String,
+    pub mode: String,
+    pub match_count: u64,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedactionAuditSummary {
+    pub total_events: u64,
+    pub total_matches: u64,
+    pub affected_runs: u64,
+    pub by_rule: BTreeMap<String, u64>,
+    pub by_category: BTreeMap<String, u64>,
+    pub recent_events: Vec<RedactionEventRecord>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunFilter {
     pub project: Option<String>,

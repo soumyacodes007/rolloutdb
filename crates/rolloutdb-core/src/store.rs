@@ -13,6 +13,7 @@ use crate::token_codec::{
 };
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
+use rolloutdb_redact::RunPlaceholderState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,6 +25,9 @@ pub struct RolloutStore {
     /// Dedicated read-only connection for file-backed stores so arbitrary read-only SQL queries
     /// never block concurrent WAL writers and are enforced read-only at the SQLite file-open layer.
     pub(crate) ro_conn: Option<Mutex<Connection>>,
+    /// Bounded per-run ephemeral BLAKE3 placeholder state for consistent multi-turn redaction
+    /// across proxy & `append_step` calls (stores zero raw secrets even in memory).
+    pub(crate) redact_states: Mutex<HashMap<String, RunPlaceholderState>>,
 }
 
 impl RolloutStore {
@@ -43,6 +47,7 @@ impl RolloutStore {
         Ok(Self {
             conn: Mutex::new(conn),
             ro_conn: Some(Mutex::new(ro)),
+            redact_states: Mutex::new(HashMap::new()),
         })
     }
 
@@ -52,6 +57,7 @@ impl RolloutStore {
         Ok(Self {
             conn: Mutex::new(conn),
             ro_conn: None,
+            redact_states: Mutex::new(HashMap::new()),
         })
     }
 
@@ -541,7 +547,7 @@ impl RolloutStore {
     }
 }
 
-fn append_step_in_tx(
+pub(crate) fn append_step_in_tx(
     tx: &rusqlite::Transaction<'_>,
     run_id: &str,
     project: &str,
@@ -639,7 +645,7 @@ fn append_step_in_tx(
     Ok(span_id)
 }
 
-fn ingest_run_tx(
+pub(crate) fn ingest_run_tx(
     tx: &rusqlite::Transaction<'_>,
     req: IngestRunRequest,
     known_blocks: &mut HashSet<String>,
@@ -789,7 +795,7 @@ fn ingest_run_tx(
     })
 }
 
-fn validate_finite(field: &str, v: f64) -> Result<()> {
+pub(crate) fn validate_finite(field: &str, v: f64) -> Result<()> {
     if !v.is_finite() {
         return Err(RolloutError::InvalidInput(format!(
             "{field} must be a finite number, got {v}"
@@ -798,7 +804,7 @@ fn validate_finite(field: &str, v: f64) -> Result<()> {
     Ok(())
 }
 
-fn u64_to_i64(field: &str, v: u64) -> Result<i64> {
+pub(crate) fn u64_to_i64(field: &str, v: u64) -> Result<i64> {
     i64::try_from(v).map_err(|_| {
         RolloutError::InvalidInput(format!("{field} ({v}) exceeds SQLite i64::MAX"))
     })
@@ -831,7 +837,7 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
-fn parse_dt_rusqlite(s: &str, col_idx: usize) -> rusqlite::Result<DateTime<Utc>> {
+pub(crate) fn parse_dt_rusqlite(s: &str, col_idx: usize) -> rusqlite::Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s)
         .map(|d| d.with_timezone(&Utc))
         .map_err(|e| {

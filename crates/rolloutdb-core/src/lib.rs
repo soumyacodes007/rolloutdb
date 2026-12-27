@@ -4,6 +4,7 @@ pub mod export;
 pub mod forensics;
 pub mod merkle;
 pub mod models;
+pub mod redact_integration;
 pub mod schema;
 pub mod seq_match;
 pub mod store;

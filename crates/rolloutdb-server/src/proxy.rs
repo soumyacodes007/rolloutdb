@@ -9,6 +9,7 @@
 //!   exact `token_ids` & `logprobs`, latency, and estimated USD cost
 //! - Zero-failure pass-through with infallible response construction (no `.unwrap()` panics)
 
+use crate::api::resolve_redact_mode;
 use crate::AppState;
 use axum::body::Body;
 use axum::extract::State;
@@ -338,6 +339,8 @@ pub async fn openai_chat_completions(
     let run_id = header_str(&headers, "x-rolloutdb-run-id")
         .unwrap_or_else(|| format!("proxy_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
     let project = header_str(&headers, "x-rolloutdb-project").unwrap_or_else(|| "proxy".into());
+    let redact_mode = resolve_redact_mode(&headers, state.default_redact_mode)
+        .unwrap_or(state.default_redact_mode);
     let model = req_json
         .get("model")
         .and_then(|v| v.as_str())
@@ -486,7 +489,7 @@ pub async fn openai_chat_completions(
             let store = state_bg.store.clone();
             let rid = run_id_bg.clone();
             let proj = project.clone();
-            match tokio::task::spawn_blocking(move || store.append_step_auto_index(&rid, &proj, step)).await {
+            match tokio::task::spawn_blocking(move || store.append_step_with_redact(&rid, &proj, step, redact_mode, true)).await {
                 Ok(Ok(_)) => state_bg.emit(
                     "step_appended",
                     &run_id_bg,
@@ -623,7 +626,7 @@ pub async fn openai_chat_completions(
     let store = state.store.clone();
     let rid = run_id.clone();
     let proj = project.clone();
-    match tokio::task::spawn_blocking(move || store.append_step_auto_index(&rid, &proj, step)).await {
+    match tokio::task::spawn_blocking(move || store.append_step_with_redact(&rid, &proj, step, redact_mode, true)).await {
         Ok(Ok(_)) => state.emit("step_appended", &run_id, format!("Captured OpenAI turn on {run_id}")),
         Ok(Err(e)) => tracing::warn!(run_id = %run_id, error = %e, "failed to record OpenAI step"),
         Err(e) => tracing::warn!(run_id = %run_id, error = %e, "recording task panicked"),
@@ -833,6 +836,8 @@ pub async fn anthropic_messages(
     let run_id = header_str(&headers, "x-rolloutdb-run-id")
         .unwrap_or_else(|| format!("anth_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
     let project = header_str(&headers, "x-rolloutdb-project").unwrap_or_else(|| "proxy".into());
+    let redact_mode = resolve_redact_mode(&headers, state.default_redact_mode)
+        .unwrap_or(state.default_redact_mode);
     let model = req_json
         .get("model")
         .and_then(|v| v.as_str())
@@ -973,7 +978,7 @@ pub async fn anthropic_messages(
             let store = state_bg.store.clone();
             let rid = run_id_bg.clone();
             let proj = project.clone();
-            match tokio::task::spawn_blocking(move || store.append_step_auto_index(&rid, &proj, step)).await {
+            match tokio::task::spawn_blocking(move || store.append_step_with_redact(&rid, &proj, step, redact_mode, true)).await {
                 Ok(Ok(_)) => state_bg.emit(
                     "step_appended",
                     &run_id_bg,
@@ -1143,7 +1148,7 @@ pub async fn anthropic_messages(
     let store = state.store.clone();
     let rid = run_id.clone();
     let proj = project.clone();
-    match tokio::task::spawn_blocking(move || store.append_step_auto_index(&rid, &proj, step)).await {
+    match tokio::task::spawn_blocking(move || store.append_step_with_redact(&rid, &proj, step, redact_mode, true)).await {
         Ok(Ok(_)) => state.emit(
             "step_appended",
             &run_id,

@@ -106,6 +106,22 @@ CREATE TABLE IF NOT EXISTS forks (
 CREATE INDEX IF NOT EXISTS idx_forks_parent ON forks(parent_run_id);
 CREATE INDEX IF NOT EXISTS idx_forks_child ON forks(child_run_id);
 
+CREATE TABLE IF NOT EXISTS redaction_events (
+    event_id     TEXT PRIMARY KEY,
+    run_id       TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    span_id      TEXT,
+    rule_name    TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    mode         TEXT NOT NULL,
+    match_count  INTEGER NOT NULL,
+    created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_redactions_run ON redaction_events(run_id);
+CREATE INDEX IF NOT EXISTS idx_redactions_rule ON redaction_events(rule_name);
+CREATE INDEX IF NOT EXISTS idx_redactions_created ON redaction_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_redactions_run_created ON redaction_events(run_id, created_at DESC);
+
 -- FTS5 BM25 full-text search index keyed by steps.rowid for O(log N) inserts/updates/deletes
 CREATE VIRTUAL TABLE IF NOT EXISTS steps_fts USING fts5(
     span_id UNINDEXED,

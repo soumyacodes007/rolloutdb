@@ -527,4 +527,83 @@ async fn end_to_end_rest_proxy_sse_mcp_and_exports() {
         .await
         .unwrap();
     assert_eq!(mcp_fork["result"]["isError"], false);
+
+    // 9. On-Ingest Secret & PII Redactor via HTTP header + Audit endpoint
+    let fake_key = "AKIAIOSFODNN7EXAMPLE";
+    let red_ingest = client
+        .post(format!("{base}/api/v1/ingest"))
+        .header("x-rolloutdb-redact", "redact")
+        .json(&json!({
+            "run_id": "run_http_redact",
+            "project": "sec",
+            "name": "secret_test",
+            "steps": [{
+                "step_index": 0,
+                "kind": "TOOL",
+                "name": "env_dump",
+                "output_text": format!("Exported {fake_key} for alice@example.org")
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(red_ingest.status(), reqwest::StatusCode::CREATED);
+    let scrubbed = store.get_run_detail("run_http_redact").unwrap();
+    let txt = scrubbed.steps[0].output_text.as_deref().unwrap();
+    assert!(!txt.contains(fake_key));
+    assert!(txt.contains("<SECRET:AWS_ACCESS_KEY_1>"));
+    assert!(txt.contains("<PII:EMAIL_1>"));
+
+    let audit: Value = client
+        .get(format!("{base}/api/v1/redactions?run_id=run_http_redact"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(audit["total_matches"], 2);
+    // Verify span_id is non-null and matches the generated step span_id!
+    assert_eq!(
+        audit["recent_events"][0]["span_id"].as_str(),
+        Some(scrubbed.steps[0].span_id.as_str())
+    );
+
+    // Invalid x-rolloutdb-redact header fails loudly with 400 Bad Request
+    assert_eq!(
+        client
+            .post(format!("{base}/api/v1/ingest"))
+            .header("x-rolloutdb-redact", "redcat_typo")
+            .json(&json!({ "run_id": "bad_hdr", "steps": [] }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::BAD_REQUEST
+    );
+
+    // Client cannot downgrade server floor (server floor = Audit; x-rolloutdb-redact: off stays Audit!)
+    let downgrade_resp: Value = client
+        .post(format!("{base}/api/v1/ingest"))
+        .header("x-rolloutdb-redact", "off")
+        .json(&json!({
+            "run_id": "run_no_downgrade",
+            "steps": [{ "step_index": 0, "kind": "TOOL", "name": "t", "output_text": format!("key={fake_key}") }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(downgrade_resp["redact_mode"], "audit");
+    let no_down_audit: Value = client
+        .get(format!("{base}/api/v1/redactions?run_id=run_no_downgrade"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(no_down_audit["total_matches"], 1);
 }
