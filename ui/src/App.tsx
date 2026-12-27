@@ -263,16 +263,16 @@ export default function App() {
       {/* Slim LangSmith Left Navigation Rail */}
       <aside className="flex h-full w-[212px] shrink-0 flex-col border-r border-zinc-200 bg-[var(--surface-subtle)] dark:border-zinc-800">
         {/* Brand Header */}
-        <div className="flex h-11 items-center justify-between border-b border-zinc-200 px-3.5 dark:border-zinc-800">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded bg-zinc-900 font-mono text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
+        <div className="flex h-12 items-center justify-between border-b border-zinc-200 px-3.5 dark:border-zinc-800">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-900 font-mono text-[11px] font-bold text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-950">
               R
             </span>
-            <span className="text-[13px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            <span className="text-[13.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               RolloutDB
             </span>
           </div>
-          <span className="font-mono-num rounded border border-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+          <span className="font-mono-num rounded-full bg-zinc-200/70 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
             v2.0
           </span>
         </div>
@@ -400,7 +400,7 @@ export default function App() {
       {/* Main Edge-to-Edge Workbench */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Breadcrumb Bar */}
-        <header className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-200 bg-[var(--surface-canvas)] px-4 dark:border-zinc-800">
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-200 bg-[var(--surface-canvas)] px-5 dark:border-zinc-800">
           <div className="flex items-center gap-2 text-[12.5px]">
             <span className="text-zinc-500 dark:text-zinc-400">Workspace</span>
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
@@ -501,35 +501,46 @@ export default function App() {
             <AtqlConsole onOpenRun={(id) => openRunDetail(id, 'messages')} />
           )}
 
-          {/* LangSmith Signature Slide-Over Master-Detail Trace Drawer */}
+          {/* LangSmith Slide-Over Trace Drawer with Dimmed Scrim (No Visual Word Clipping) */}
           {selectedRunId && (
             <div
-              className={`absolute inset-y-0 right-0 z-30 flex flex-col border-l border-zinc-200 bg-[var(--surface-canvas)] shadow-[-12px_0_32px_rgba(0,0,0,0.08)] dark:border-zinc-800 dark:shadow-[-12px_0_36px_rgba(0,0,0,0.55)] ${
-                drawerFullscreen ? 'inset-x-0 border-l-0' : 'w-full lg:w-[82%] xl:w-[78%]'
-              }`}
+              className="absolute inset-0 z-30 flex justify-end bg-zinc-950/20 backdrop-blur-[1.5px] transition-opacity dark:bg-black/55"
+              onClick={() => {
+                setSelectedRunId(null);
+                setDrawerFullscreen(false);
+              }}
             >
-              <TraceDetail
-                runId={selectedRunId}
-                initialTab={detailTab}
-                fullscreen={drawerFullscreen}
-                onToggleFullscreen={() => setDrawerFullscreen((f) => !f)}
-                hasPrev={activeRunIdx > 0}
-                hasNext={activeRunIdx >= 0 && activeRunIdx < activePool.length - 1}
-                onPrevRun={() => {
-                  if (activeRunIdx > 0) setSelectedRunId(activePool[activeRunIdx - 1].run_id);
-                }}
-                onNextRun={() => {
-                  if (activeRunIdx >= 0 && activeRunIdx < activePool.length - 1) {
-                    setSelectedRunId(activePool[activeRunIdx + 1].run_id);
-                  }
-                }}
-                onBack={() => {
-                  setSelectedRunId(null);
-                  setDrawerFullscreen(false);
-                }}
-                onOpenRun={(id) => openRunDetail(id, 'messages')}
-                onCompareRun={openCompareForRun}
-              />
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`flex h-full flex-col bg-[var(--surface-canvas)] shadow-[-16px_0_48px_rgba(0,0,0,0.14)] dark:shadow-[-16px_0_48px_rgba(0,0,0,0.65)] ${
+                  drawerFullscreen
+                    ? 'w-full'
+                    : 'w-full border-l border-zinc-200/90 lg:w-[88%] xl:w-[84%] lg:rounded-l-xl dark:border-zinc-800'
+                }`}
+              >
+                <TraceDetail
+                  runId={selectedRunId}
+                  initialTab={detailTab}
+                  fullscreen={drawerFullscreen}
+                  onToggleFullscreen={() => setDrawerFullscreen((f) => !f)}
+                  hasPrev={activeRunIdx > 0}
+                  hasNext={activeRunIdx >= 0 && activeRunIdx < activePool.length - 1}
+                  onPrevRun={() => {
+                    if (activeRunIdx > 0) setSelectedRunId(activePool[activeRunIdx - 1].run_id);
+                  }}
+                  onNextRun={() => {
+                    if (activeRunIdx >= 0 && activeRunIdx < activePool.length - 1) {
+                      setSelectedRunId(activePool[activeRunIdx + 1].run_id);
+                    }
+                  }}
+                  onBack={() => {
+                    setSelectedRunId(null);
+                    setDrawerFullscreen(false);
+                  }}
+                  onOpenRun={(id) => openRunDetail(id, 'messages')}
+                  onCompareRun={openCompareForRun}
+                />
+              </div>
             </div>
           )}
         </main>

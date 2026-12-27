@@ -78,7 +78,17 @@ fn build_swe_trajectory(
     offset_mins: i64,
 ) -> IngestRunRequest {
     let t0 = Utc::now() - Duration::minutes(offset_mins);
-    let base_sys = "You are RolloutCoder, an autonomous software engineering agent operating inside a Docker repository sandbox. Always inspect failing tests first, minimize diff footprint, preserve backwards compatibility, and re-run the full test module before concluding. ".repeat(14);
+    let base_sys = "\
+You are RolloutCoder, an autonomous software engineering agent operating inside an isolated repository sandbox.\n\n\
+Operating Guidelines:\n\
+1. Reproduce the failing behavior first by inspecting the relevant test module and running `pytest`.\n\
+2. Trace the root cause across call sites before editing code; prefer minimal, surgical patches that preserve backward compatibility.\n\
+3. Keep tool invocations deterministic and avoid injecting volatile timestamps or reordering tool schemas across turns so provider KV prompt caches stay warm.\n\
+4. Verify every change against the full targeted test suite and summarize the root cause, modified files, and final test status clearly.\n\n\
+Sandbox Rules:\n\
+- Never hardcode API keys, tokens, or credentials in code, tests, or logs.\n\
+- Do not silence exceptions or skip failing assertions to force a green run.\n\
+- Inspect stderr and exit codes explicitly on every shell command before retrying.";
     let tools_std = swe_tools_ordered();
 
     let root_span = format!("sp_{run_id}_root");

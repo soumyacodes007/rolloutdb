@@ -93,8 +93,8 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top Preset Bar & Sandbox Notice */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 py-2 dark:border-zinc-800">
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-[var(--surface-subtle)] px-5 py-2.5 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center gap-1.5">
           {PRESETS.map((p) => (
             <button
               key={p.label}
@@ -103,13 +103,13 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
                 setQuery(p.query);
                 void run(p.query);
               }}
-              className="h-6 rounded border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-700 transition-colors hover:border-zinc-400 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-600 dark:hover:text-zinc-100"
+              className="btn-secondary font-mono text-[11px]"
             >
               {p.label}
             </button>
           ))}
         </div>
-        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+        <span className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-500 dark:text-zinc-400">
           <ShieldCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
           Read-only SQLite sandbox · 5s timeout
         </span>
@@ -131,23 +131,19 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
           aria-label="ATQL or SQL query editor"
           className="font-mono-num block w-full resize-y bg-zinc-50 px-4 py-3 text-[12.5px] leading-relaxed text-zinc-900 focus:outline-none dark:bg-[#0d0d10] dark:text-zinc-100"
         />
-        <div className="flex h-9 items-center justify-between border-t border-zinc-200 bg-[var(--surface-canvas)] px-4 dark:border-zinc-800">
-          <span className="text-[11px] text-zinc-500">
+        <div className="flex h-11 items-center justify-between border-t border-zinc-200 bg-[var(--surface-canvas)] px-5 dark:border-zinc-800">
+          <span className="text-[11.5px] text-zinc-500">
             Press{' '}
-            <kbd className="rounded border border-zinc-200 px-1 py-0.5 font-mono text-[10px] dark:border-zinc-700">
+            <kbd className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10.5px] dark:border-zinc-700 dark:bg-zinc-900">
               Ctrl+Enter
             </kbd>{' '}
             to execute
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             {result && (
               <>
-                <button
-                  type="button"
-                  onClick={exportCsv}
-                  className="inline-flex h-6 items-center gap-1 rounded border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                >
-                  <Download className="h-3 w-3" /> CSV
+                <button type="button" onClick={exportCsv} className="btn-secondary">
+                  <Download className="h-3.5 w-3.5" /> CSV
                 </button>
                 <button
                   type="button"
@@ -158,9 +154,9 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
                       'application/json'
                     )
                   }
-                  className="inline-flex h-6 items-center gap-1 rounded border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                  className="btn-secondary"
                 >
-                  <Download className="h-3 w-3" /> JSON
+                  <Download className="h-3.5 w-3.5" /> JSON
                 </button>
               </>
             )}
@@ -168,10 +164,10 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
               type="button"
               disabled={running}
               onClick={() => void run()}
-              className="inline-flex h-6 items-center gap-1 rounded bg-zinc-900 px-3 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              className="btn-primary"
             >
-              <Play className="h-3 w-3" />
-              {running ? 'Running...' : 'Run'}
+              <Play className="h-3.5 w-3.5" />
+              {running ? 'Running...' : 'Run Query'}
             </button>
           </div>
         </div>

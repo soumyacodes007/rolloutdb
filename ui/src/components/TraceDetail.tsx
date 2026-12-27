@@ -303,17 +303,17 @@ export function TraceDetail({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top LangSmith Drawer Header Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-[var(--surface-subtle)] px-3.5 dark:border-zinc-800">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 dark:border-zinc-800">
+        <div className="flex min-w-0 items-center gap-2.5">
           {/* Prev/Next Run Steppers (↑ / ↓) */}
-          <div className="flex items-center rounded border border-zinc-200 dark:border-zinc-800">
+          <div className="inline-flex h-8 items-center overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
             <button
               type="button"
               disabled={!hasPrev}
               onClick={onPrevRun}
               title="Previous run (↑)"
               aria-label="Previous run"
-              className="p-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className="flex h-full w-7 items-center justify-center text-zinc-600 transition-colors hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <ChevronUp className="h-3.5 w-3.5" />
             </button>
@@ -323,63 +323,64 @@ export function TraceDetail({
               onClick={onNextRun}
               title="Next run (↓)"
               aria-label="Next run"
-              className="border-l border-zinc-200 p-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className="flex h-full w-7 items-center justify-center border-l border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-100 disabled:opacity-30 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
           </div>
 
           <StatusDot status={run.status} />
-          <h1 className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+          <h1 className="truncate text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
             {run.name}
           </h1>
           {run.reward !== null && (
             <span
-              className={`font-mono-num shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${
+              className={`font-mono-num shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
                 run.reward >= 0.5
-                  ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
-                  : 'border-red-500/30 text-red-600 dark:text-red-400'
+                  ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-500/30'
+                  : 'bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-950/50 dark:text-red-300 dark:ring-red-500/30'
               }`}
             >
-              r={run.reward.toFixed(2)}
+              Reward {run.reward.toFixed(2)}
             </span>
           )}
           {run.parent_run_id && (
             <button
               type="button"
               onClick={() => onOpenRun(run.parent_run_id!)}
-              className="hidden shrink-0 items-center gap-1 rounded border border-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600 hover:text-zinc-900 sm:inline-flex dark:border-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-100"
+              className="hidden shrink-0 items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[10.5px] text-zinc-600 ring-1 ring-inset ring-zinc-200 hover:bg-zinc-200/70 sm:inline-flex dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-700"
             >
-              <GitBranch className="h-2.5 w-2.5" /> {run.parent_run_id}@{run.fork_step}
+              <GitBranch className="h-3 w-3" /> {run.parent_run_id}@{run.fork_step}
             </button>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           {onCompareRun && (
             <button
               type="button"
               onClick={() => onCompareRun(runId)}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 px-2.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              className="btn-secondary"
             >
-              <GitCompare className="h-3 w-3" /> Compare
+              <GitCompare className="h-3.5 w-3.5" /> Compare
             </button>
           )}
           <button
             type="button"
             disabled={steps.length === 0}
             onClick={openForkModal}
-            className="inline-flex h-7 items-center gap-1 rounded-md bg-zinc-900 px-2.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+            className="btn-primary"
           >
-            <GitBranch className="h-3 w-3" /> Fork #{selectedStep?.step_index ?? 0}
+            <GitBranch className="h-3.5 w-3.5" /> Fork #{selectedStep?.step_index ?? 0}
           </button>
+          <div className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-zinc-800" />
           {onToggleFullscreen && (
             <button
               type="button"
               onClick={onToggleFullscreen}
               title={fullscreen ? 'Restore split drawer' : 'Expand full width'}
               aria-label={fullscreen ? 'Restore split drawer' : 'Expand full width'}
-              className="rounded p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              className="btn-icon"
             >
               {fullscreen ? (
                 <Minimize2 className="h-3.5 w-3.5" />
@@ -393,7 +394,7 @@ export function TraceDetail({
             onClick={onBack}
             title="Close drawer (Esc)"
             aria-label="Close trace drawer"
-            className="rounded p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="btn-icon"
           >
             <X className="h-4 w-4" />
           </button>
@@ -448,10 +449,10 @@ export function TraceDetail({
                   type="button"
                   aria-current={isSelected ? 'step' : undefined}
                   onClick={() => setSelectedIdx(idx)}
-                  className={`group block w-full px-2.5 py-1.5 text-left transition-colors ${
+                  className={`group block w-full px-3 py-2 text-left transition-colors ${
                     isSelected
-                      ? 'border-l-2 border-l-teal-600 bg-zinc-200/70 dark:border-l-teal-400 dark:bg-zinc-800/80'
-                      : 'border-l-2 border-l-transparent hover:bg-zinc-200/35 dark:hover:bg-zinc-800/40'
+                      ? 'border-l-2 border-l-teal-600 bg-zinc-200/75 dark:border-l-teal-400 dark:bg-zinc-800/80'
+                      : 'border-l-2 border-l-transparent hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40'
                   }`}
                 >
                   <div
@@ -460,28 +461,28 @@ export function TraceDetail({
                   >
                     <div
                       className={`flex min-w-0 items-center gap-1.5 ${
-                        depth > 0 ? 'border-l border-zinc-300 pl-2 dark:border-zinc-700' : ''
+                        depth > 0 ? 'border-l border-zinc-300 pl-2.5 dark:border-zinc-700' : ''
                       }`}
                     >
                       <KindIcon kind={step.kind} isError={step.status === 'ERROR'} />
                       <span
-                        className={`truncate text-[12px] ${
+                        className={`truncate text-[12.5px] ${
                           step.status === 'ERROR'
                             ? 'font-medium text-red-600 dark:text-red-400'
                             : isSelected
-                              ? 'font-medium text-zinc-950 dark:text-zinc-50'
+                              ? 'font-semibold text-zinc-950 dark:text-zinc-50'
                               : 'text-zinc-700 dark:text-zinc-300'
                         }`}
                       >
                         {step.tool_name ?? step.name}
                       </span>
                       {bust && (
-                        <span className="shrink-0 font-mono text-[9.5px] font-semibold text-amber-600 uppercase dark:text-amber-400">
-                          BUST
+                        <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.2 font-mono text-[9.5px] font-semibold text-amber-800 uppercase dark:bg-amber-950/70 dark:text-amber-300">
+                          Bust
                         </span>
                       )}
                     </div>
-                    <span className="font-mono-num shrink-0 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                    <span className="font-mono-num shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">
                       {formatDuration(step.duration_ms)}
                     </span>
                   </div>
@@ -816,6 +817,12 @@ function KindIcon({ kind, isError }: { kind: string; isError: boolean }) {
 }
 
 function MessagesTab({ step }: { step: StepRecord }) {
+  const [expandedMap, setExpandedMap] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    setExpandedMap({});
+  }, [step.span_id]);
+
   const roleLabel = (role: string) => {
     const r = role.toLowerCase();
     if (r === 'user') return 'Human';
@@ -828,11 +835,11 @@ function MessagesTab({ step }: { step: StepRecord }) {
   return (
     <div className="space-y-4">
       {step.error_message && (
-        <div className="rounded-md border border-red-500/30 bg-red-50/50 dark:bg-red-950/20">
-          <div className="border-b border-red-500/20 px-3 py-1.5 text-[11px] font-semibold text-red-700 uppercase dark:text-red-400">
+        <div className="overflow-hidden rounded-lg border border-red-500/30 bg-red-50/50 dark:bg-red-950/20">
+          <div className="border-b border-red-500/20 px-3.5 py-2 text-[11px] font-semibold text-red-700 uppercase dark:text-red-400">
             Error
           </div>
-          <pre className="font-mono-num overflow-x-auto p-3 whitespace-pre-wrap text-[11.5px] leading-relaxed text-red-800 dark:text-red-300">
+          <pre className="font-mono-num overflow-x-auto p-3.5 whitespace-pre-wrap text-[12px] leading-relaxed text-red-800 dark:text-red-300">
             {step.error_message}
           </pre>
         </div>
@@ -840,54 +847,75 @@ function MessagesTab({ step }: { step: StepRecord }) {
 
       {/* Input Section */}
       {step.input_messages.length > 0 ? (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
               Input · {step.input_messages.length} Messages (Merkle Reconstructed)
             </span>
           </div>
-          <div className="divide-y divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-            {step.input_messages.map((m, i) => (
-              <div key={i} className="bg-[var(--surface-canvas)]">
-                <div className="flex items-center justify-between bg-[var(--surface-subtle)] px-3 py-1 text-[11px]">
-                  <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                    {roleLabel(m.role)}
-                    {m.name ? (
-                      <span className="ml-1.5 font-mono text-[10.5px] text-zinc-500">
-                        ({m.name})
-                      </span>
-                    ) : null}
-                  </span>
-                  {step.block_hashes[i] && (
-                    <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
-                      #{i} · {step.block_hashes[i].slice(0, 10)}
+          <div className="divide-y divide-zinc-200 overflow-hidden rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {step.input_messages.map((m, i) => {
+              const isLong = m.content.length > 360;
+              const isExpanded = Boolean(expandedMap[i]);
+              const shownContent =
+                isLong && !isExpanded
+                  ? `${m.content.slice(0, 360).replace(/\s+\S*$/, '').trimEnd()}…`
+                  : m.content;
+              return (
+                <div key={i} className="bg-[var(--surface-canvas)]">
+                  <div className="flex items-center justify-between bg-[var(--surface-subtle)] px-3.5 py-2 text-[11.5px]">
+                    <span className="font-semibold text-zinc-700 dark:text-zinc-300">
+                      {roleLabel(m.role)}
+                      {m.name ? (
+                        <span className="ml-1.5 font-mono text-[11px] font-normal text-zinc-500">
+                          ({m.name})
+                        </span>
+                      ) : null}
                     </span>
-                  )}
-                </div>
-                <div className="space-y-2 p-3">
-                  {m.content && (
-                    <pre className="font-mono-num max-h-56 overflow-y-auto whitespace-pre-wrap text-[11.5px] leading-[1.55] text-zinc-800 dark:text-zinc-200">
-                      {m.content}
-                    </pre>
-                  )}
-                  {m.tool_calls && m.tool_calls.length > 0 && (
-                    <div className="space-y-1.5">
-                      {m.tool_calls.map((tc, j) => (
-                        <div
-                          key={`${tc.id}-${j}`}
-                          className="rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] dark:border-zinc-800 dark:bg-zinc-900/60"
+                    <div className="flex items-center gap-2.5">
+                      {isLong && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedMap((prev) => ({ ...prev, [i]: !prev[i] }))
+                          }
+                          className="text-[11px] font-medium text-teal-700 hover:underline dark:text-teal-400"
                         >
-                          <span className="font-semibold text-teal-700 dark:text-teal-400">
-                            {tc.name}
-                          </span>
-                          <span className="text-zinc-500">({JSON.stringify(tc.arguments)})</span>
-                        </div>
-                      ))}
+                          {isExpanded ? 'Collapse' : `Show full (${m.content.length} chars)`}
+                        </button>
+                      )}
+                      {step.block_hashes[i] && (
+                        <span className="font-mono text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                          #{i} · {step.block_hashes[i].slice(0, 10)}
+                        </span>
+                      )}
                     </div>
-                  )}
+                  </div>
+                  <div className="space-y-2 p-3.5">
+                    {shownContent && (
+                      <pre className="font-mono-num whitespace-pre-wrap text-[12px] leading-[1.6] text-zinc-800 dark:text-zinc-200">
+                        {shownContent}
+                      </pre>
+                    )}
+                    {m.tool_calls && m.tool_calls.length > 0 && (
+                      <div className="space-y-1.5">
+                        {m.tool_calls.map((tc, j) => (
+                          <div
+                            key={`${tc.id}-${j}`}
+                            className="rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-[11.5px] dark:border-zinc-800 dark:bg-zinc-900/60"
+                          >
+                            <span className="font-semibold text-teal-700 dark:text-teal-400">
+                              {tc.name}
+                            </span>
+                            <span className="text-zinc-500">({JSON.stringify(tc.arguments)})</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : step.input_text ? (
@@ -895,7 +923,7 @@ function MessagesTab({ step }: { step: StepRecord }) {
           <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
             Input
           </div>
-          <pre className="font-mono-num overflow-x-auto rounded-md border border-zinc-200 bg-[var(--surface-subtle)] p-3 whitespace-pre-wrap text-[11.5px] leading-[1.55] text-zinc-800 dark:border-zinc-800 dark:text-zinc-200">
+          <pre className="font-mono-num overflow-x-auto rounded-lg border border-zinc-200 bg-[var(--surface-subtle)] p-3.5 whitespace-pre-wrap text-[12px] leading-[1.6] text-zinc-800 dark:border-zinc-800 dark:text-zinc-200">
             {step.input_text}
           </pre>
         </div>
@@ -907,11 +935,11 @@ function MessagesTab({ step }: { step: StepRecord }) {
           <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
             Output
           </div>
-          <div className="overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800">
-            <div className="bg-[var(--surface-subtle)] px-3 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-400">
+          <div className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
+            <div className="bg-[var(--surface-subtle)] px-3.5 py-2 text-[11.5px] font-semibold text-teal-700 dark:text-teal-400">
               {step.kind === 'LLM' ? 'AI Response' : 'Tool Result'}
             </div>
-            <pre className="font-mono-num max-h-72 overflow-y-auto p-3 whitespace-pre-wrap text-[11.5px] leading-[1.55] text-zinc-900 dark:text-zinc-100">
+            <pre className="font-mono-num overflow-x-auto p-3.5 whitespace-pre-wrap text-[12px] leading-[1.6] text-zinc-900 dark:text-zinc-100">
               {step.output_text}
             </pre>
           </div>

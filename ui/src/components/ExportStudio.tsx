@@ -158,7 +158,7 @@ export function ExportStudio({ runs, knownProjects }: ExportStudioProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top Format Underline Tab Bar + Primary Download Action */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 dark:border-zinc-800">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-[var(--surface-subtle)] px-5 dark:border-zinc-800">
         <div
           aria-label="Export format selection"
           className="flex h-full items-center gap-1 overflow-x-auto"
@@ -188,7 +188,7 @@ export function ExportStudio({ runs, knownProjects }: ExportStudioProps) {
           type="button"
           disabled={downloading}
           onClick={() => void handleDownload()}
-          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+          className="btn-primary shrink-0"
         >
           <Download className="h-3.5 w-3.5" />
           {downloading ? 'Exporting...' : `Export ${activeTabMeta.ext}`}

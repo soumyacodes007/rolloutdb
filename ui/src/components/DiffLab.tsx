@@ -144,11 +144,11 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
               >
                 Base A
               </label>
-              <select
+                <select
                 id="diff-run-a"
                 value={runA}
                 onChange={(e) => setRunA(e.target.value)}
-                className="h-7 min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                className="control-input min-w-0 flex-1 truncate"
               >
                 <option value="" disabled>
                   Select baseline run...
@@ -173,7 +173,7 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
               }}
               title="Swap A / B"
               aria-label="Swap A and B"
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className="btn-secondary shrink-0 px-2.5"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
@@ -189,7 +189,7 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
                 id="diff-run-b"
                 value={runB}
                 onChange={(e) => setRunB(e.target.value)}
-                className="h-7 min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                className="control-input min-w-0 flex-1 truncate"
               >
                 <option value="" disabled>
                   Select comparison run...
