@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rolloutdb"
+version = "2.0.0"
+description = "Zero-dependency Python SDK for RolloutDB — ClickHouse + DuckDB for AI Agent Trajectories"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+authors = [{ name = "Soumya", email = "soumyacodes007@users.noreply.github.com" }]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/soumyacodes007/rolloutdb"
+Repository = "https://github.com/soumyacodes007/rolloutdb"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rolloutdb*"]

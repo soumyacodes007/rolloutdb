@@ -4,6 +4,7 @@ pub mod proxy;
 pub mod seed;
 pub mod ui;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderName, Method};
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
@@ -133,6 +134,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mcp", post(mcp::mcp_http_handler))
         // Embedded LangSmith-Style Studio UI (single binary, zero external server)
         .fallback(ui::static_handler)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .layer(cors)
         .layer(TraceLayer::new_for_http())

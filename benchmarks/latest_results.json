@@ -1,0 +1,49 @@
+{
+  "runs": 500,
+  "steps_per_run": 12,
+  "total_steps": 6000,
+  "raw_jsonl_bytes": 24859672,
+  "sqlite_total_bytes": 13799424,
+  "raw_message_bytes": 7017264,
+  "merkle_dedup_bytes": 428209,
+  "merkle_zstd_bytes": 379738,
+  "merkle_dedup_ratio": 16.39,
+  "merkle_total_compression_ratio": 18.48,
+  "jsonl_vs_sqlite_ratio": 1.8,
+  "ingest_seconds": 4.66,
+  "ingest_runs_per_sec": 107.3,
+  "ingest_steps_per_sec": 1287.7,
+  "latencies_ms": {
+    "sql_group_by": {
+      "p50": 11.18,
+      "p95": 27.38
+    },
+    "seq_match_3x_error": {
+      "p50": 403.07,
+      "p95": 417.87
+    },
+    "analyze_cache": {
+      "p50": 15.21,
+      "p95": 27.88
+    },
+    "hybrid_rrf": {
+      "p50": 26.15,
+      "p95": 41.94
+    },
+    "lcs_diff": {
+      "p50": 18.07,
+      "p95": 30.31
+    },
+    "cow_fork": {
+      "p50": 10.98,
+      "p95": 25.6
+    }
+  },
+  "grpo_exported_records": 500,
+  "grpo_verified_tokens": 96000,
+  "expected_total_tokens": 96000,
+  "token_drift": 0,
+  "mask_drift": 0,
+  "max_logprob_fp16_err": 5.9e-05,
+  "rlpack_bytes": 2021681
+}

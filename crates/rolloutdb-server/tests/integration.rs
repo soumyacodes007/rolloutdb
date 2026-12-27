@@ -718,4 +718,23 @@ async fn end_to_end_rest_proxy_sse_mcp_and_exports() {
         .await
         .unwrap();
     assert_eq!(mcp_tools["result"]["tools"].as_array().unwrap().len(), 12);
+
+    // 11. Guard DefaultBodyLimit::max(32 MiB) so >2 MiB batch ingests never hit HTTP 413
+    let big_content = "x".repeat(2_500_000);
+    let big_resp = client
+        .post(format!("{base}/api/v1/ingest"))
+        .json(&json!({
+            "run_id": "run_big_payload_guard",
+            "project": "limits",
+            "steps": [{
+                "step_index": 0,
+                "kind": "TOOL",
+                "name": "big_blob",
+                "output_text": big_content
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(big_resp.status(), reqwest::StatusCode::CREATED);
 }

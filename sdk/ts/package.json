@@ -1,0 +1,23 @@
+{
+  "name": "@rolloutdb/sdk",
+  "version": "2.0.0",
+  "description": "Zero-dependency TypeScript/ESM SDK for RolloutDB — ClickHouse + DuckDB for AI Agent Trajectories",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/sdk.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
