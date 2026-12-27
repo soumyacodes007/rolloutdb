@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/rolloutdb-core",
+    "crates/rolloutdb-server",
+    "crates/rolloutdb-cli",
 ]
 
 [workspace.package]
@@ -29,5 +31,12 @@ arrow-array = "53"
 arrow-schema = "53"
 parquet = { version = "53", default-features = false, features = ["arrow", "zstd"] }
 tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = "0.3"
+bytes = "1"
+axum = { version = "0.7", features = ["macros"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "limit"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+clap = { version = "4", features = ["derive", "env"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

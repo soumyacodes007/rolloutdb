@@ -1,0 +1,21 @@
+[package]
+name = "rolloutdb-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rolloutdb"
+path = "src/main.rs"
+
+[dependencies]
+rolloutdb-core = { path = "../rolloutdb-core" }
+rolloutdb-server = { path = "../rolloutdb-server" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+axum.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

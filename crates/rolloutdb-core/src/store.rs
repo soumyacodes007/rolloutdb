@@ -85,6 +85,54 @@ impl RolloutStore {
 
     /// Append a single step to an existing run (creating the run if absent) and update aggregates.
     pub fn append_step(&self, run_id: &str, project: &str, step: StepInput) -> Result<String> {
+        self.append_step_impl(run_id, project, step, false)
+    }
+
+    /// Append a single step while atomically assigning `step_index = COALESCE(MAX(step_index) + 1, 0)`
+    /// inside the same `IMMEDIATE` transaction (eliminates concurrent proxy `step_index` races
+    /// and avoids reloading the full run history on every turn).
+    pub fn append_step_auto_index(
+        &self,
+        run_id: &str,
+        project: &str,
+        step: StepInput,
+    ) -> Result<(String, u32)> {
+        let mut s = step;
+        let run_id_trimmed = run_id.trim();
+        if run_id_trimmed.is_empty() {
+            return Err(RolloutError::InvalidInput("run_id cannot be empty".into()));
+        }
+        let project = if project.trim().is_empty() {
+            "default"
+        } else {
+            project.trim()
+        };
+        validate_finite("step.cost_usd", s.cost_usd)?;
+        let step_dur_i64 = u64_to_i64("step.duration_ms", s.duration_ms)?;
+
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let next_idx: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(step_index) + 1, 0) FROM steps WHERE run_id = ?1",
+            params![run_id_trimmed],
+            |r| r.get(0),
+        )?;
+        let assigned_idx = u32::try_from(next_idx.max(0))
+            .map_err(|_| RolloutError::InvalidInput("step_index overflow".into()))?;
+        s.step_index = assigned_idx;
+
+        let span_id = append_step_in_tx(&tx, run_id_trimmed, project, &s, step_dur_i64)?;
+        tx.commit()?;
+        Ok((span_id, assigned_idx))
+    }
+
+    fn append_step_impl(
+        &self,
+        run_id: &str,
+        project: &str,
+        step: StepInput,
+        _auto: bool,
+    ) -> Result<String> {
         let run_id = run_id.trim();
         if run_id.is_empty() {
             return Err(RolloutError::InvalidInput("run_id cannot be empty".into()));
@@ -99,97 +147,7 @@ impl RolloutStore {
 
         let mut conn = self.conn.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let now = Utc::now();
-
-        let existing: Option<(i64, i64, i64, i64, i64, f64, i64)> = tx
-            .query_row(
-                "SELECT step_count, error_count, total_input_tokens, total_output_tokens,
-                        total_cached_tokens, total_cost_usd, total_duration_ms
-                 FROM runs WHERE run_id = ?1",
-                params![run_id],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
-                },
-            )
-            .optional()?;
-
-        if existing.is_none() {
-            tx.execute(
-                "INSERT INTO runs (run_id, project, name, model, status, started_at, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    run_id,
-                    project,
-                    &step.name,
-                    &step.model,
-                    step.status.as_str(),
-                    step.started_at.unwrap_or(now).to_rfc3339(),
-                    now.to_rfc3339(),
-                ],
-            )?;
-        }
-
-        let mut known_blocks = HashSet::new();
-        let span_id = insert_step_tx(&tx, run_id, &step, now, &mut known_blocks)?;
-
-        let is_err: i64 = if step.status == RunStatus::Error || step.error_message.is_some() {
-            1
-        } else {
-            0
-        };
-        let (sc, ec, tin, tout, tcache, tcost, tdur) =
-            existing.unwrap_or((0, 0, 0, 0, 0, 0.0, 0));
-
-        let next_sc = checked_i64_add("step_count", sc, 1)?;
-        let next_ec = checked_i64_add("error_count", ec, is_err)?;
-        let next_in = checked_i64_add("total_input_tokens", tin, step.input_tokens as i64)?;
-        let next_out = checked_i64_add("total_output_tokens", tout, step.output_tokens as i64)?;
-        let next_cache = checked_i64_add("total_cached_tokens", tcache, step.cached_tokens as i64)?;
-        let next_dur = checked_i64_add("total_duration_ms", tdur, step_dur_i64)?;
-        let next_cost = tcost + step.cost_usd;
-        validate_finite("total_cost_usd", next_cost)?;
-
-        // Match ingest_run status semantics: final step status drives OK vs ERROR.
-        let next_status = if step.status == RunStatus::Error {
-            RunStatus::Error.as_str()
-        } else {
-            RunStatus::Ok.as_str()
-        };
-
-        tx.execute(
-            "UPDATE runs SET
-                step_count = ?1,
-                error_count = ?2,
-                total_input_tokens = ?3,
-                total_output_tokens = ?4,
-                total_cached_tokens = ?5,
-                total_cost_usd = ?6,
-                total_duration_ms = ?7,
-                model = COALESCE(model, ?8),
-                status = ?9
-             WHERE run_id = ?10",
-            params![
-                next_sc,
-                next_ec,
-                next_in,
-                next_out,
-                next_cache,
-                next_cost,
-                next_dur,
-                &step.model,
-                next_status,
-                run_id,
-            ],
-        )?;
-
+        let span_id = append_step_in_tx(&tx, run_id, project, &step, step_dur_i64)?;
         tx.commit()?;
         Ok(span_id)
     }
@@ -581,6 +539,104 @@ impl RolloutStore {
             p95_duration_ms: p95,
         })
     }
+}
+
+fn append_step_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+    project: &str,
+    step: &StepInput,
+    step_dur_i64: i64,
+) -> Result<String> {
+    let now = Utc::now();
+    let existing: Option<(i64, i64, i64, i64, i64, f64, i64)> = tx
+        .query_row(
+            "SELECT step_count, error_count, total_input_tokens, total_output_tokens,
+                    total_cached_tokens, total_cost_usd, total_duration_ms
+             FROM runs WHERE run_id = ?1",
+            params![run_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .optional()?;
+
+    if existing.is_none() {
+        tx.execute(
+            "INSERT INTO runs (run_id, project, name, model, status, started_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                run_id,
+                project,
+                &step.name,
+                &step.model,
+                step.status.as_str(),
+                step.started_at.unwrap_or(now).to_rfc3339(),
+                now.to_rfc3339(),
+            ],
+        )?;
+    }
+
+    let mut known_blocks = HashSet::new();
+    let span_id = insert_step_tx(tx, run_id, step, now, &mut known_blocks)?;
+
+    let is_err: i64 = if step.status == RunStatus::Error || step.error_message.is_some() {
+        1
+    } else {
+        0
+    };
+    let (sc, ec, tin, tout, tcache, tcost, tdur) = existing.unwrap_or((0, 0, 0, 0, 0, 0.0, 0));
+
+    let next_sc = checked_i64_add("step_count", sc, 1)?;
+    let next_ec = checked_i64_add("error_count", ec, is_err)?;
+    let next_in = checked_i64_add("total_input_tokens", tin, step.input_tokens as i64)?;
+    let next_out = checked_i64_add("total_output_tokens", tout, step.output_tokens as i64)?;
+    let next_cache = checked_i64_add("total_cached_tokens", tcache, step.cached_tokens as i64)?;
+    let next_dur = checked_i64_add("total_duration_ms", tdur, step_dur_i64)?;
+    let next_cost = tcost + step.cost_usd;
+    validate_finite("total_cost_usd", next_cost)?;
+
+    let next_status = if step.status == RunStatus::Error {
+        RunStatus::Error.as_str()
+    } else {
+        RunStatus::Ok.as_str()
+    };
+
+    tx.execute(
+        "UPDATE runs SET
+            step_count = ?1,
+            error_count = ?2,
+            total_input_tokens = ?3,
+            total_output_tokens = ?4,
+            total_cached_tokens = ?5,
+            total_cost_usd = ?6,
+            total_duration_ms = ?7,
+            model = COALESCE(model, ?8),
+            status = ?9
+         WHERE run_id = ?10",
+        params![
+            next_sc,
+            next_ec,
+            next_in,
+            next_out,
+            next_cache,
+            next_cost,
+            next_dur,
+            &step.model,
+            next_status,
+            run_id,
+        ],
+    )?;
+
+    Ok(span_id)
 }
 
 fn ingest_run_tx(
