@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -12,12 +12,13 @@ import {
   GitBranch,
   Play,
   Search,
+  Sparkles,
   Wrench,
   X,
   XCircle,
 } from 'lucide-react';
-import { formatBytes, formatCost, formatDuration, formatTokens } from '../api';
-import type { RunSummary, SeqMatchResult, StatsResponse } from '../types';
+import { formatBytes, formatCost, formatDuration, formatTokens, runHybridSearch } from '../api';
+import type { HybridSearchHit, RunSummary, SeqMatchResult, StatsResponse } from '../types';
 
 interface RunsExplorerProps {
   stats: StatsResponse | null;
@@ -81,6 +82,36 @@ export function RunsExplorer({
 }: RunsExplorerProps) {
   const [sortKey, setSortKey] = useState<SortKey>('created_at');
   const [sortAsc, setSortAsc] = useState(false);
+
+  const [hybridMode, setHybridMode] = useState(false);
+  const [hybridQuery, setHybridQuery] = useState('');
+  const [hybridHits, setHybridHits] = useState<HybridSearchHit[] | null>(null);
+  const [hybridLoading, setHybridLoading] = useState(false);
+  const [hybridError, setHybridError] = useState<string | null>(null);
+  const hybridReqRef = useRef(0);
+
+  const triggerHybridSearch = async (q: string) => {
+    const reqId = ++hybridReqRef.current;
+    const trimmed = q.trim();
+    if (!trimmed) {
+      setHybridHits(null);
+      setHybridError(null);
+      setHybridLoading(false);
+      return;
+    }
+    setHybridLoading(true);
+    setHybridError(null);
+    try {
+      const res = await runHybridSearch(trimmed, 15);
+      if (reqId !== hybridReqRef.current) return;
+      setHybridHits(res.hits);
+    } catch (e) {
+      if (reqId !== hybridReqRef.current) return;
+      setHybridError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (reqId === hybridReqRef.current) setHybridLoading(false);
+    }
+  };
 
   const projects = useMemo(() => {
     const s = new Set(knownProjects);
@@ -184,18 +215,96 @@ export function RunsExplorer({
       {/* Filter + SEQ_MATCH Control Bar */}
       <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Full-text search */}
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search runs, task IDs, tool outputs, errors..."
-              aria-label="Search traces"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-            />
+          {/* Search Mode Toggle (Filter vs Hybrid RRF) */}
+          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+            <button
+              type="button"
+              aria-pressed={!hybridMode}
+              onClick={() => {
+                hybridReqRef.current += 1;
+                setHybridMode(false);
+                setHybridHits(null);
+                setHybridError(null);
+                setHybridLoading(false);
+              }}
+              className={`rounded-md px-2 py-1 text-xs font-medium transition ${
+                !hybridMode
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+              }`}
+            >
+              Filter
+            </button>
+            <button
+              type="button"
+              aria-pressed={hybridMode}
+              onClick={() => setHybridMode(true)}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
+                hybridMode
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+              }`}
+            >
+              <Sparkles className="h-3 w-3" /> Hybrid RRF
+            </button>
           </div>
+
+          {/* Full-text filter OR Hybrid BM25+Vector RRF Search */}
+          {!hybridMode ? (
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Search runs, task IDs, tool outputs, errors..."
+                aria-label="Search traces"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void triggerHybridSearch(hybridQuery);
+              }}
+              className="flex min-w-[240px] flex-1 items-center gap-2"
+            >
+              <div className="relative flex-1">
+                <Sparkles className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-blue-500" />
+                <input
+                  type="search"
+                  value={hybridQuery}
+                  onChange={(e) => setHybridQuery(e.target.value)}
+                  placeholder="Semantic + BM25 RRF search (e.g. 'network timeout retry', 'auth token expired')..."
+                  aria-label="Hybrid RRF semantic search"
+                  className="w-full rounded-lg border border-blue-300 bg-blue-50/30 py-1.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-blue-800 dark:bg-blue-950/30 dark:text-slate-100"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={hybridLoading}
+                className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {hybridLoading ? 'Searching...' : 'Search'}
+              </button>
+              {['network timeout retry', 'prompt cache bust', 'pytest assertion failure'].map(
+                (ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => {
+                      setHybridQuery(ex);
+                      void triggerHybridSearch(ex);
+                    }}
+                    className="hidden rounded-md border border-blue-200 bg-blue-50/50 px-2 py-1 text-[11px] text-blue-700 hover:bg-blue-100 xl:inline-block dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                  >
+                    {ex}
+                  </button>
+                )
+              )}
+            </form>
+          )}
 
           {/* Project dropdown */}
           <select
@@ -218,6 +327,7 @@ export function RunsExplorer({
               <button
                 key={s}
                 type="button"
+                aria-pressed={statusFilter === s}
                 onClick={() => onStatusChange(s)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   statusFilter === s
@@ -314,7 +424,78 @@ export function RunsExplorer({
             {seqError}
           </p>
         )}
+        {hybridError && (
+          <p className="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">
+            Hybrid search failed: {hybridError}
+          </p>
+        )}
       </section>
+
+      {/* Hybrid RRF Search Results Panel */}
+      {hybridMode && hybridHits !== null && (
+        <section className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-xs dark:border-blue-900/70 dark:bg-slate-900">
+          <div className="flex items-center justify-between border-b border-blue-100 bg-blue-50/60 px-4 py-2.5 dark:border-blue-900/60 dark:bg-blue-950/30">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
+              <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              Hybrid BM25 + Vector RRF Results ({hybridHits.length} steps matched)
+            </span>
+            <button
+              type="button"
+              onClick={() => setHybridHits(null)}
+              className="text-xs text-blue-700 hover:underline dark:text-blue-300"
+            >
+              Dismiss
+            </button>
+          </div>
+          {hybridHits.length === 0 ? (
+            <div className="p-5 text-center text-xs text-slate-500">
+              No steps matched your hybrid query.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {hybridHits.map((hit) => (
+                <button
+                  key={hit.span_id}
+                  type="button"
+                  onClick={() => onSelectRun(hit.run_id)}
+                  className="flex w-full items-start justify-between gap-4 px-4 py-2.5 text-left transition hover:bg-blue-50/50 dark:hover:bg-slate-800/60"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                        {hit.run_name}
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        step #{hit.step_index} • {hit.tool_name ?? hit.name}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                          hit.matched_by === 'hybrid'
+                            ? 'bg-violet-100 text-violet-800 dark:bg-violet-900/60 dark:text-violet-200'
+                            : hit.matched_by === 'vector'
+                              ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                        }`}
+                      >
+                        {hit.matched_by}
+                      </span>
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                      {hit.snippet}
+                    </div>
+                  </div>
+                  <div className="font-mono-num shrink-0 text-right text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="font-semibold text-blue-600 dark:text-blue-400">
+                      RRF {hit.rrf_score.toFixed(4)}
+                    </div>
+                    <div>cos {hit.vector_score.toFixed(3)}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Runs Table */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -418,7 +599,7 @@ export function RunsExplorer({
                               e.stopPropagation();
                               onSelectRun(run.run_id);
                             }}
-                            className="text-left font-medium text-slate-900 hover:text-blue-600 focus:outline-none focus:underline dark:text-slate-100 dark:hover:text-blue-400"
+                            className="rounded text-left font-medium text-slate-900 hover:text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none dark:text-slate-100 dark:hover:text-blue-400"
                           >
                             {run.name}
                           </button>
@@ -429,7 +610,7 @@ export function RunsExplorer({
                             </span>
                           )}
                         </div>
-                        <div className="font-mono-num mt-0.5 text-[11px] text-slate-400">
+                        <div className="font-mono-num mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                           {run.run_id}
                         </div>
                         {seqHit && (
@@ -546,7 +727,9 @@ function KpiCard({
       <div className={`font-mono-num mt-1 text-xl font-semibold tracking-tight ${accentCls}`}>
         {value}
       </div>
-      <div className="font-mono-num mt-0.5 truncate text-[11px] text-slate-400">{sub}</div>
+      <div className="font-mono-num mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+        {sub}
+      </div>
     </div>
   );
 }

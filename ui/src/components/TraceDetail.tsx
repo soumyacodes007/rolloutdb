@@ -7,6 +7,7 @@ import {
   Copy,
   Flame,
   GitBranch,
+  GitCompare,
   Layers,
   MessageSquare,
   Sparkles,
@@ -32,17 +33,25 @@ import { StatusPill } from './RunsExplorer';
 
 interface TraceDetailProps {
   runId: string;
+  initialTab?: InspectorTab;
   onBack: () => void;
   onOpenRun: (runId: string) => void;
+  onCompareRun?: (runId: string) => void;
 }
 
 type InspectorTab = 'messages' | 'tools' | 'tokens' | 'cache' | 'raw';
 
-export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
+export function TraceDetail({
+  runId,
+  initialTab = 'messages',
+  onBack,
+  onOpenRun,
+  onCompareRun,
+}: TraceDetailProps) {
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [cacheReport, setCacheReport] = useState<CacheAnalysisReport | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
-  const [tab, setTab] = useState<InspectorTab>('messages');
+  const [tab, setTab] = useState<InspectorTab>(initialTab);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -66,6 +75,8 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
     let active = true;
     setLoading(true);
     setError(null);
+    setDetail(null);
+    setTab(initialTab);
     setForkChildId('');
     setForkResult(null);
     Promise.all([fetchRunDetail(runId), fetchRunCache(runId)])
@@ -85,7 +96,7 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
     return () => {
       active = false;
     };
-  }, [runId]);
+  }, [runId, initialTab]);
 
   const bustBySpan = useMemo(() => {
     const map = new Map<string, TurnCacheEvent>();
@@ -138,12 +149,36 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
 
     if (allValid && maxEnd > minStart) {
       const totalSpan = maxEnd - minStart;
-      // For container spans that have children, extend visual bar across their subtree end
-      for (const p of parsed) {
-        let effectiveEnd = p.end;
-        if (childParentIds.has(p.span_id)) {
-          effectiveEnd = Math.max(effectiveEnd, maxEnd);
+      // Compute true recursive subtree end per parent span (never stretching unrelated containers to global maxEnd)
+      const childrenByParent = new Map<string, string[]>();
+      const endById = new Map<string, number>();
+      for (const s of detail.steps) {
+        if (s.parent_span_id) {
+          const list = childrenByParent.get(s.parent_span_id) ?? [];
+          list.push(s.span_id);
+          childrenByParent.set(s.parent_span_id, list);
         }
+      }
+      for (const p of parsed) {
+        endById.set(p.span_id, p.end);
+      }
+      const subtreeEndMemo = new Map<string, number>();
+      const getSubtreeEnd = (id: string, visiting: Set<string>): number => {
+        const cached = subtreeEndMemo.get(id);
+        if (cached !== undefined) return cached;
+        let best = endById.get(id) ?? minStart;
+        if (visiting.has(id)) return best;
+        visiting.add(id);
+        for (const cid of childrenByParent.get(id) ?? []) {
+          best = Math.max(best, getSubtreeEnd(cid, visiting));
+        }
+        visiting.delete(id);
+        subtreeEndMemo.set(id, best);
+        return best;
+      };
+
+      for (const p of parsed) {
+        const effectiveEnd = getSubtreeEnd(p.span_id, new Set());
         const leftPct = Math.max(0, Math.min(98, ((p.start - minStart) / totalSpan) * 100));
         const rawWidth = ((effectiveEnd - p.start) / totalSpan) * 100;
         const widthPct = Math.max(2, Math.min(100 - leftPct, rawWidth));
@@ -288,6 +323,15 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
           </div>
 
           <div className="flex items-center gap-2">
+            {onCompareRun && (
+              <button
+                type="button"
+                onClick={() => onCompareRun(runId)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <GitCompare className="h-3.5 w-3.5" /> Compare Run
+              </button>
+            )}
             <button
               type="button"
               disabled={steps.length === 0}
@@ -353,6 +397,7 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
                 <button
                   key={step.span_id}
                   type="button"
+                  aria-current={isSelected ? 'step' : undefined}
                   onClick={() => setSelectedIdx(idx)}
                   className={`block w-full px-3 py-2.5 text-left transition ${
                     isSelected
@@ -451,6 +496,21 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
           <div
             role="tablist"
             aria-label="Step inspector tabs"
+            onKeyDown={(e) => {
+              const order: InspectorTab[] = ['messages', 'tools', 'tokens', 'cache', 'raw'];
+              const cur = order.indexOf(tab);
+              let nextIdx = -1;
+              if (e.key === 'ArrowRight') nextIdx = (cur + 1) % order.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (cur - 1 + order.length) % order.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = order.length - 1;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                const nextTab = order[nextIdx];
+                setTab(nextTab);
+                document.getElementById(`tab-${nextTab}`)?.focus();
+              }
+            }}
             className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/70 px-3 pt-2 dark:border-slate-800 dark:bg-slate-800/40"
           >
             {(
@@ -481,6 +541,7 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
                   key={t.id}
                   id={`tab-${t.id}`}
                   role="tab"
+                  tabIndex={active ? 0 : -1}
                   aria-selected={active}
                   aria-controls={`panel-${t.id}`}
                   type="button"
@@ -504,30 +565,39 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
             aria-labelledby={`tab-${tab}`}
             className="flex-1 overflow-y-auto p-4"
           >
-            {selectedStep && tab === 'messages' && <MessagesTab step={selectedStep} />}
-            {selectedStep && tab === 'tools' && <ToolCallsTab step={selectedStep} />}
-            {selectedStep && tab === 'tokens' && <TokensTab step={selectedStep} />}
-            {tab === 'cache' && <CacheTab report={cacheReport} />}
-            {selectedStep && tab === 'raw' && (
-              <div>
-                <div className="mb-2 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyJson()}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                  >
-                    {copied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    {copied ? 'Copied' : 'Copy JSON'}
-                  </button>
-                </div>
-                <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3.5 font-mono text-xs text-slate-100">
-                  {JSON.stringify(selectedStep, null, 2)}
-                </pre>
+            {tab === 'cache' ? (
+              <CacheTab report={cacheReport} />
+            ) : !selectedStep ? (
+              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                No steps recorded for this run.
               </div>
+            ) : (
+              <>
+                {tab === 'messages' && <MessagesTab step={selectedStep} />}
+                {tab === 'tools' && <ToolCallsTab step={selectedStep} />}
+                {tab === 'tokens' && <TokensTab step={selectedStep} />}
+                {tab === 'raw' && (
+                  <div>
+                    <div className="mb-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyJson()}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        {copied ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copied ? 'Copied' : 'Copy JSON'}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3.5 font-mono text-xs text-slate-100">
+                      {JSON.stringify(selectedStep, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </section>
@@ -578,7 +648,7 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
                   id="fork-step-select"
                   value={forkStep}
                   onChange={(e) => setForkStep(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 >
                   {steps.map((s) => (
                     <option key={s.span_id} value={s.step_index}>
@@ -600,10 +670,14 @@ export function TraceDetail({ runId, onBack, onOpenRun }: TraceDetailProps) {
                   value={forkChildId}
                   onChange={(e) => setForkChildId(e.target.value)}
                   placeholder="auto-generated if blank"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
-              {forkError && <p className="text-xs text-red-600">{forkError}</p>}
+              {forkError && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {forkError}
+                </p>
+              )}
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -747,6 +821,15 @@ function MessagesTab({ step }: { step: StepRecord }) {
           </pre>
         </div>
       )}
+
+      {!step.error_message &&
+        step.input_messages.length === 0 &&
+        !step.input_text &&
+        !step.output_text && (
+          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            No input messages or text payload recorded for step #{step.step_index}.
+          </div>
+        )}
     </div>
   );
 }
@@ -828,10 +911,11 @@ function TokensTab({ step }: { step: StepRecord }) {
         {slice.map((tid, i) => {
           const active = isTrained(i);
           const lp = lps[i];
+          const hasLp = typeof lp === 'number' && Number.isFinite(lp);
           return (
             <div
               key={i}
-              title={`pos=${i} token_id=${tid} logprob=${lp?.toFixed(4) ?? 'n/a'} loss_mask=${active ? 1 : 0}`}
+              title={`pos=${i} token_id=${tid} logprob=${hasLp ? lp.toFixed(4) : 'n/a'} loss_mask=${active ? 1 : 0}`}
               className={`font-mono-num rounded-md border px-2 py-1 text-[11px] ${
                 active
                   ? 'border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
@@ -839,7 +923,7 @@ function TokensTab({ step }: { step: StepRecord }) {
               }`}
             >
               <div className="font-semibold">{tid}</div>
-              {lp !== undefined && <div className="text-[10px] opacity-75">{lp.toFixed(2)}</div>}
+              {hasLp && <div className="text-[10px] opacity-75">{lp.toFixed(2)}</div>}
             </div>
           );
         })}

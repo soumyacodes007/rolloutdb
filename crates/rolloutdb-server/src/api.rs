@@ -621,7 +621,7 @@ pub async fn export_data(
             "dpo_jsonl" | "dpo" => {
                 let ds = body.dataset.clone();
                 let margin = body.min_margin;
-                let lim = body.limit.unwrap_or(100);
+                let lim = body.limit.unwrap_or(500);
                 let pairs = run_blocking(state.store.clone(), move |s| {
                     s.mine_dpo_pairs(ds.as_deref().filter(|v| !v.is_empty()), margin, lim)
                 })
@@ -633,7 +633,7 @@ pub async fn export_data(
                 }))
                 .into_response());
             }
-            "grpo_jsonl" | "grpo" | "rlpack" | "parquet_runs" | "parquet_steps" => {
+            "grpo_jsonl" | "grpo" | "rlpack" => {
                 let summary =
                     run_blocking(state.store.clone(), move |s| s.build_grpo_dataset(&opts)).await?;
                 return Ok(Json(json!({
@@ -647,6 +647,51 @@ pub async fn export_data(
                     "sample": summary.records.iter().take(3).collect::<Vec<_>>(),
                 }))
                 .into_response());
+            }
+            "parquet_runs" | "parquet_steps" => {
+                let is_steps = fmt == "parquet_steps";
+                let filter = RunFilter {
+                    project: body.project.clone().filter(|s| !s.is_empty()),
+                    dataset: body.dataset.clone().filter(|s| !s.is_empty()),
+                    min_reward: body.min_reward,
+                    limit: body.limit,
+                    ..Default::default()
+                };
+                let preview_val = run_blocking(state.store.clone(), move |s| {
+                    let runs = s.list_runs(&filter)?;
+                    let runs_count = runs.len();
+                    let steps_count: u64 = runs.iter().map(|r| r.step_count as u64).sum();
+                    let sample: Vec<Value> = if is_steps {
+                        let mut out = Vec::new();
+                        for r in runs.iter().take(3) {
+                            if let Ok(detail) = s.get_run_detail(&r.run_id) {
+                                for st in detail.steps.into_iter().take(3) {
+                                    out.push(serde_json::to_value(st)?);
+                                    if out.len() >= 5 {
+                                        break;
+                                    }
+                                }
+                            }
+                            if out.len() >= 5 {
+                                break;
+                            }
+                        }
+                        out
+                    } else {
+                        runs.iter()
+                            .take(5)
+                            .map(serde_json::to_value)
+                            .collect::<std::result::Result<Vec<_>, _>>()?
+                    };
+                    Ok(json!({
+                        "format": if is_steps { "parquet_steps" } else { "parquet_runs" },
+                        "runs_count": runs_count,
+                        "steps_count": steps_count,
+                        "sample": sample,
+                    }))
+                })
+                .await?;
+                return Ok(Json(preview_val).into_response());
             }
             other => {
                 return Err(ApiError(RolloutError::InvalidInput(format!(

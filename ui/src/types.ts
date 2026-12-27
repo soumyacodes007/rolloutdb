@@ -186,6 +186,129 @@ export interface SeqMatchResult {
   matched_summary: string;
 }
 
+export interface HybridSearchHit {
+  span_id: string;
+  run_id: string;
+  run_name: string;
+  step_index: number;
+  kind: string;
+  name: string;
+  tool_name: string | null;
+  status: string;
+  snippet: string;
+  bm25_rank: number | null;
+  vector_rank: number | null;
+  vector_score: number;
+  rrf_score: number;
+  matched_by: 'hybrid' | 'vector' | 'bm25' | 'none' | string;
+}
+
+export type DiffOp = 'EQUAL' | 'MODIFIED' | 'INSERT' | 'DELETE';
+
+export interface DiffStepSide {
+  step_index: number;
+  span_id: string;
+  kind: StepKind;
+  name: string;
+  tool_name: string | null;
+  status: RunStatus;
+  input_preview: string | null;
+  output_preview: string;
+  error_message: string | null;
+  tool_calls: ToolCall[];
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  duration_ms: number;
+}
+
+export interface DiffRow {
+  op: DiffOp;
+  left: DiffStepSide | null;
+  right: DiffStepSide | null;
+  detail: string;
+}
+
+export interface TrajectoryDiff {
+  run_a: RunSummary;
+  run_b: RunSummary;
+  first_divergence_row: number | null;
+  equal_steps: number;
+  modified_steps: number;
+  inserted_steps: number;
+  deleted_steps: number;
+  token_delta: number;
+  cost_delta_usd: number;
+  duration_delta_ms: number;
+  rows: DiffRow[];
+}
+
+export interface ErrorCluster {
+  tool_name: string;
+  error_signature: string;
+  occurrence_count: number;
+  failing_run_count: number;
+  passing_run_count: number;
+  failing_run_rate: number;
+  sample_run_ids: string[];
+}
+
+export interface RedactionEventRecord {
+  event_id: string;
+  run_id: string;
+  span_id: string | null;
+  rule_name: string;
+  category: string;
+  mode: string;
+  match_count: number;
+  created_at: string;
+}
+
+export interface RedactionAuditSummary {
+  total_events: number;
+  total_matches: number;
+  affected_runs: number;
+  by_rule: Record<string, number>;
+  by_category: Record<string, number>;
+  recent_events: RedactionEventRecord[];
+}
+
+export type ExportFormat =
+  | 'grpo_jsonl'
+  | 'rlpack'
+  | 'dpo_jsonl'
+  | 'parquet_runs'
+  | 'parquet_steps';
+
+export interface ExportRequestParams {
+  format: ExportFormat;
+  project?: string;
+  dataset?: string;
+  min_reward?: number;
+  nonzero_variance_only?: boolean;
+  require_token_ids?: boolean;
+  min_margin?: number;
+  limit?: number;
+  preview?: boolean;
+}
+
+export interface ExportPreviewResponse {
+  format: string;
+  // GRPO / RLPack / Parquet preview fields
+  total_candidate_runs?: number;
+  exported_records?: number;
+  kept_groups?: number;
+  dropped_zero_variance_groups?: number;
+  exact_token_id_coverage?: number;
+  total_tokens_exported?: number;
+  // DPO preview field
+  pair_count?: number;
+  // Parquet preview fields
+  runs_count?: number;
+  steps_count?: number;
+  sample?: unknown[];
+}
+
 export interface QueryResult {
   kind: string;
   columns: string[];

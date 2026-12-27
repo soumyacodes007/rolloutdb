@@ -30,6 +30,10 @@ const PRESETS = [
     label: 'Mine DPO Pairs',
     query: "MINE DPO PAIRS DATASET 'swe-bench-lite' MIN_MARGIN 0.5;",
   },
+  {
+    label: 'Hybrid RRF Search',
+    query: "HYBRID SEARCH 'network connection timeout retry' LIMIT 10;",
+  },
 ];
 
 export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
@@ -75,7 +79,7 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
       if (v === null || v === undefined) return '""';
       if (typeof v === 'number' && Number.isFinite(v)) return String(v);
       let s = typeof v === 'string' ? v : JSON.stringify(v);
-      if (/^[\t\r ]*[=+\-@]|^[\t\r]/.test(s)) {
+      if (/^[\t\r\n ]*[=+\-@]|^[\t\r\n]/.test(s)) {
         s = `'${s}`;
       }
       return `"${s.replace(/"/g, '""')}"`;
@@ -233,7 +237,8 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
                           colName === 'chosen_run_id' ||
                           colName === 'rejected_run_id' ||
                           colName === 'child_run_id') &&
-                        typeof cell === 'string';
+                        typeof cell === 'string' &&
+                        cell.length > 0;
                       return (
                         <td
                           key={ci}

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Database,
+  Download,
+  Flame,
+  GitCompare,
   Moon,
   Radio,
   RefreshCw,
@@ -10,12 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import { fetchRuns, fetchStats, formatBytes, runSeqMatch } from './api';
+import { AnalyticsView } from './components/AnalyticsView';
 import { AtqlConsole } from './components/AtqlConsole';
+import { DiffLab } from './components/DiffLab';
+import { ExportStudio } from './components/ExportStudio';
 import { RunsExplorer } from './components/RunsExplorer';
 import { TraceDetail } from './components/TraceDetail';
 import type { RunSummary, SeqMatchResult, StatsResponse } from './types';
 
-type ViewMode = 'traces' | 'atql';
+type ViewMode = 'traces' | 'diff' | 'analytics' | 'export' | 'atql';
 
 function readStoredTheme(): boolean {
   try {
@@ -29,11 +35,16 @@ export default function App() {
   const [dark, setDark] = useState<boolean>(readStoredTheme);
   const [view, setView] = useState<ViewMode>('traces');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<'messages' | 'cache'>('messages');
+  const [comparePair, setComparePair] = useState<[string, string] | null>(null);
 
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  // Unfiltered fleet catalog for DiffLab, ExportStudio, and Compare Run so Traces filters never hide sibling runs/datasets
+  const [catalogRuns, setCatalogRuns] = useState<RunSummary[]>([]);
   const [knownModels, setKnownModels] = useState<string[]>([]);
   const [knownProjects, setKnownProjects] = useState<string[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
@@ -65,7 +76,14 @@ export default function App() {
     const reqId = ++refreshSeqRef.current;
     setLoading(true);
     try {
-      const [st, r] = await Promise.all([
+      const hasExplorerFilters =
+        projectFilter !== 'ALL' ||
+        statusFilter !== 'ALL' ||
+        modelFilter !== 'ALL' ||
+        toolFilter.trim() !== '' ||
+        searchQuery.trim() !== '';
+
+      const [st, filteredRes, catalogRes] = await Promise.all([
         fetchStats(),
         fetchRuns({
           project: projectFilter,
@@ -75,21 +93,24 @@ export default function App() {
           search: searchQuery,
           limit: 200,
         }),
+        hasExplorerFilters ? fetchRuns({ limit: 500 }) : Promise.resolve(null),
       ]);
       if (reqId !== refreshSeqRef.current) return;
+      const unfiltered = catalogRes ? catalogRes.runs : filteredRes.runs;
       setStats(st);
-      setRuns(r.runs);
+      setRuns(filteredRes.runs);
+      setCatalogRuns(unfiltered);
+      setRefreshTick((t) => t + 1);
       setLoadError(null);
 
-      // Accumulate discovered models & projects so active filters never erase dropdown choices
       setKnownModels((prev) => {
         const s = new Set(prev);
-        for (const run of r.runs) if (run.model) s.add(run.model);
+        for (const run of unfiltered) if (run.model) s.add(run.model);
         return Array.from(s).sort();
       });
       setKnownProjects((prev) => {
         const s = new Set(prev);
-        for (const run of r.runs) if (run.project) s.add(run.project);
+        for (const run of unfiltered) if (run.project) s.add(run.project);
         return Array.from(s).sort();
       });
     } catch (e) {
@@ -158,6 +179,42 @@ export default function App() {
     }
   };
 
+  const openRunDetail = (id: string, tab: 'messages' | 'cache' = 'messages') => {
+    setDetailTab(tab);
+    setView('traces');
+    setSelectedRunId(id);
+  };
+
+  const openCompareForRun = (runId: string) => {
+    const pool = catalogRuns.length > 0 ? catalogRuns : runs;
+    const current = pool.find((r) => r.run_id === runId);
+    const sibling =
+      pool.find(
+        (r) =>
+          r.run_id !== runId &&
+          current?.task_id &&
+          r.task_id === current.task_id &&
+          r.status !== current.status
+      ) ?? pool.find((r) => r.run_id !== runId);
+    if (sibling) {
+      setComparePair(
+        current?.status === 'OK' ? [runId, sibling.run_id] : [sibling.run_id, runId]
+      );
+    } else {
+      setComparePair([runId, '']);
+    }
+    setSelectedRunId(null);
+    setView('diff');
+  };
+
+  const navItems: Array<{ id: ViewMode; label: string; icon: typeof Activity }> = [
+    { id: 'traces', label: 'Traces & Runs', icon: Activity },
+    { id: 'diff', label: 'Diff & Errors', icon: GitCompare },
+    { id: 'analytics', label: 'Cache & Redaction', icon: Flame },
+    { id: 'export', label: 'RLVR Export Studio', icon: Download },
+    { id: 'atql', label: 'ATQL SQL Console', icon: Terminal },
+  ];
+
   return (
     <div className="flex min-h-screen bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
       {/* Left Navigation Sidebar */}
@@ -170,42 +227,36 @@ export default function App() {
             <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
               RolloutDB
             </div>
-            <div className="font-mono text-[10px] text-slate-400">Studio v1.0</div>
+            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              Studio v2.0
+            </div>
           </div>
         </div>
 
         <nav aria-label="Primary navigation" className="flex-1 space-y-1 p-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setView('traces');
-              setSelectedRunId(null);
-            }}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
-              view === 'traces'
-                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-            }`}
-          >
-            <Activity className="h-4 w-4" />
-            Traces &amp; Runs
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setView('atql');
-              setSelectedRunId(null);
-            }}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
-              view === 'atql'
-                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-            }`}
-          >
-            <Terminal className="h-4 w-4" />
-            ATQL SQL Console
-          </button>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  setView(item.id);
+                  setSelectedRunId(null);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                  active
+                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
 
         {/* Bottom Merkle Storage Telemetry & Theme Switch */}
@@ -218,11 +269,11 @@ export default function App() {
                   {stats.storage.total_compression_ratio.toFixed(1)}×
                 </span>
               </div>
-              <div className="font-mono-num mt-1 text-[10px] text-slate-400">
+              <div className="font-mono-num mt-1 text-[10px] text-slate-500 dark:text-slate-400">
                 {formatBytes(stats.storage.raw_message_bytes)} →{' '}
                 {formatBytes(stats.storage.compressed_block_bytes)}
               </div>
-              <div className="font-mono-num text-[10px] text-slate-400">
+              <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
                 {stats.storage.unique_prefix_blocks} blocks / {stats.storage.total_block_references}{' '}
                 refs
               </div>
@@ -230,7 +281,7 @@ export default function App() {
           )}
 
           <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               <Radio
                 className={`h-3 w-3 ${
                   sseConnected ? 'animate-pulse text-emerald-500' : 'text-slate-400'
@@ -244,7 +295,7 @@ export default function App() {
                 onClick={() => void refresh()}
                 title="Refresh data"
                 aria-label="Refresh data"
-                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -253,7 +304,7 @@ export default function App() {
                 onClick={() => setDark((d) => !d)}
                 title="Toggle dark mode"
                 aria-label="Toggle dark mode"
-                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               </button>
@@ -284,8 +335,10 @@ export default function App() {
         {selectedRunId ? (
           <TraceDetail
             runId={selectedRunId}
+            initialTab={detailTab}
             onBack={() => setSelectedRunId(null)}
-            onOpenRun={(id) => setSelectedRunId(id)}
+            onOpenRun={(id) => openRunDetail(id, 'messages')}
+            onCompareRun={openCompareForRun}
           />
         ) : view === 'traces' ? (
           <RunsExplorer
@@ -314,15 +367,20 @@ export default function App() {
               setSeqPattern('');
               setSeqError(null);
             }}
-            onSelectRun={(id) => setSelectedRunId(id)}
+            onSelectRun={(id) => openRunDetail(id, 'messages')}
           />
+        ) : view === 'diff' ? (
+          <DiffLab
+            runs={catalogRuns}
+            initialPair={comparePair}
+            onOpenRun={(id) => openRunDetail(id, 'messages')}
+          />
+        ) : view === 'analytics' ? (
+          <AnalyticsView stats={stats} refreshTick={refreshTick} onOpenRun={openRunDetail} />
+        ) : view === 'export' ? (
+          <ExportStudio runs={catalogRuns} knownProjects={knownProjects} />
         ) : (
-          <AtqlConsole
-            onOpenRun={(id) => {
-              setView('traces');
-              setSelectedRunId(id);
-            }}
-          />
+          <AtqlConsole onOpenRun={(id) => openRunDetail(id, 'messages')} />
         )}
       </main>
     </div>
