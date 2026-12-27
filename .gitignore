@@ -1,0 +1,31 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# Node / UI
+ui/node_modules/
+ui/.vite/
+sdk/ts/node_modules/
+sdk/ts/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Local data & secrets
+*.rdb
+*.db
+*.db-wal
+*.db-shm
+.rolloutdb/
+.env
+.env.*
+!.env.example
+*.log
+tmp/
