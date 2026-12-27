@@ -231,10 +231,9 @@ impl RolloutStore {
 
     /// Full-text BM25 search across step names, tools, input/output text, and error messages.
     pub fn search_steps_fts(&self, query: &str, limit: u32) -> Result<Vec<FtsHit>> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
+        let Some(sanitized) = crate::search::sanitize_fts_query(query) else {
             return Ok(Vec::new());
-        }
+        };
         let lim = limit.clamp(1, 500) as i64;
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
@@ -246,7 +245,7 @@ impl RolloutStore {
              ORDER BY bm25(steps_fts) ASC
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![trimmed, lim], |r| {
+        let rows = stmt.query_map(params![&sanitized, lim], |r| {
             Ok(FtsHit {
                 span_id: r.get(0)?,
                 run_id: r.get(1)?,
@@ -1092,6 +1091,17 @@ pub(crate) fn insert_step_tx(
         loss_mask_blob,
         &metadata_json,
     ])?;
+
+    // Compute and store quantized 256-dim offline embedding for instant hybrid RRF retrieval
+    let embed_text = format!(
+        "{} {} {} {} {}",
+        step.name,
+        step.tool_name.as_deref().unwrap_or(""),
+        effective_input_text.as_deref().unwrap_or(""),
+        step.output_text.as_deref().unwrap_or(""),
+        step.error_message.as_deref().unwrap_or("")
+    );
+    crate::search::upsert_step_embedding_tx(tx, &span_id, run_id, &embed_text)?;
 
     Ok(span_id)
 }

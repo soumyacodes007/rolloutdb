@@ -116,6 +116,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/cache/summary", get(api::cache_summary))
         .route("/api/v1/query", post(api::run_query))
         .route("/api/v1/search/fts", get(api::search_fts))
+        .route("/api/v1/search/hybrid", get(api::search_hybrid_get).post(api::search_hybrid_post))
+        .route("/api/v1/steps/:span_id/embedding", post(api::upsert_embedding))
         .route("/api/v1/seq-match", get(api::seq_match))
         .route("/api/v1/diff", get(api::diff_runs))
         .route("/api/v1/diverge", get(api::diverge_runs))
@@ -123,9 +125,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/redactions", get(api::get_redactions))
         .route("/api/v1/export", post(api::export_data))
         .route("/api/v1/stream", get(api::sse_stream))
-        // Drop-In Transparent LLM Proxy
+        // Drop-In Transparent LLM Proxy & OpenTelemetry OTLP Ingestion
         .route("/v1/chat/completions", post(proxy::openai_chat_completions))
         .route("/v1/messages", post(proxy::anthropic_messages))
+        .route("/v1/traces", post(api::otlp_ingest_traces))
         // Built-In Streamable HTTP MCP Server
         .route("/mcp", post(mcp::mcp_http_handler))
         // Embedded LangSmith-Style Studio UI (single binary, zero external server)

@@ -48,6 +48,18 @@ pub fn mcp_tools_schema() -> Value {
             }
         },
         {
+            "name": "hybrid_search",
+            "description": "Hybrid BM25 + quantized semantic vector search fused with Reciprocal Rank Fusion (RRF, k=60) — finds paraphrased failure modes even with zero exact lexical overlap.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
             "name": "seq_match",
             "description": "Find trajectories matching a structural sequence pattern like 'LLM -> TOOL(bash, ERROR) >> TOOL(bash, ERROR)'.",
             "inputSchema": {
@@ -147,6 +159,7 @@ const KNOWN_TOOLS: &[&str] = &[
     "stats",
     "sql",
     "search",
+    "hybrid_search",
     "seq_match",
     "analyze_cache",
     "diff_trajectories",
@@ -347,6 +360,11 @@ fn dispatch_tool(store: &RolloutStore, name: &str, args: &Value) -> rolloutdb_co
             let q = req_str(args, "query")?;
             let lim = opt_u32_clamped(args, "limit", 25, 500)?;
             Ok(serde_json::to_value(store.search_steps_fts(q, lim)?)?)
+        }
+        "hybrid_search" => {
+            let q = req_str(args, "query")?;
+            let lim = opt_u32_clamped(args, "limit", 25, 200)?;
+            Ok(serde_json::to_value(store.hybrid_search(q, lim, None, None)?)?)
         }
         "seq_match" => {
             let pat = req_str(args, "pattern")?;

@@ -652,8 +652,31 @@ fn write_runs_parquet(runs: &[RunSummary], path: &Path) -> Result<u64> {
         Field::new("total_cached_tokens", DataType::UInt64, false),
         Field::new("total_cost_usd", DataType::Float64, false),
         Field::new("total_duration_ms", DataType::UInt64, false),
+        Field::new("tags_json", DataType::Utf8, true),
+        Field::new("metadata_json", DataType::Utf8, true),
         Field::new("started_at", DataType::Utf8, false),
     ]));
+
+    let tags_jsons: Vec<Option<String>> = runs
+        .iter()
+        .map(|r| {
+            if r.tags.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&r.tags).ok()
+            }
+        })
+        .collect();
+    let meta_jsons: Vec<Option<String>> = runs
+        .iter()
+        .map(|r| {
+            if r.metadata.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&r.metadata).ok()
+            }
+        })
+        .collect();
 
     let cols: Vec<ArrayRef> = vec![
         Arc::new(StringArray::from(
@@ -714,6 +737,12 @@ fn write_runs_parquet(runs: &[RunSummary], path: &Path) -> Result<u64> {
             runs.iter().map(|r| r.total_duration_ms).collect::<Vec<_>>(),
         )),
         Arc::new(StringArray::from(
+            tags_jsons.iter().map(|o| o.as_deref()).collect::<Vec<_>>(),
+        )),
+        Arc::new(StringArray::from(
+            meta_jsons.iter().map(|o| o.as_deref()).collect::<Vec<_>>(),
+        )),
+        Arc::new(StringArray::from(
             runs.iter()
                 .map(|r| r.started_at.to_rfc3339())
                 .collect::<Vec<_>>(),
@@ -747,6 +776,8 @@ fn write_steps_parquet(steps: &[StepRecord], path: &Path) -> Result<u64> {
         Field::new("tool_name", DataType::Utf8, true),
         Field::new("prefix_hash", DataType::Utf8, true),
         Field::new("tools_schema_hash", DataType::Utf8, true),
+        Field::new("input_messages_json", DataType::Utf8, true),
+        Field::new("tools_schema_json", DataType::Utf8, true),
         Field::new("input_text", DataType::Utf8, true),
         Field::new("output_text", DataType::Utf8, true),
         Field::new("tool_calls_json", DataType::Utf8, true),
@@ -759,8 +790,34 @@ fn write_steps_parquet(steps: &[StepRecord], path: &Path) -> Result<u64> {
         Field::new("token_ids_json", DataType::Utf8, true),
         Field::new("logprobs_json", DataType::Utf8, true),
         Field::new("loss_mask_json", DataType::Utf8, true),
+        Field::new("metadata_json", DataType::Utf8, true),
         Field::new("started_at", DataType::Utf8, false),
     ]));
+
+    let msg_jsons: Vec<Option<String>> = steps
+        .iter()
+        .map(|s| {
+            if s.input_messages.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&s.input_messages).ok()
+            }
+        })
+        .collect();
+    let schema_jsons: Vec<Option<String>> = steps
+        .iter()
+        .map(|s| s.tools_schema.as_ref().and_then(|v| serde_json::to_string(v).ok()))
+        .collect();
+    let step_meta_jsons: Vec<Option<String>> = steps
+        .iter()
+        .map(|s| {
+            if s.metadata.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&s.metadata).ok()
+            }
+        })
+        .collect();
 
     let tc_jsons: Vec<Option<String>> = steps
         .iter()
@@ -832,6 +889,12 @@ fn write_steps_parquet(steps: &[StepRecord], path: &Path) -> Result<u64> {
                 .collect::<Vec<_>>(),
         )),
         Arc::new(StringArray::from(
+            msg_jsons.iter().map(|o| o.as_deref()).collect::<Vec<_>>(),
+        )),
+        Arc::new(StringArray::from(
+            schema_jsons.iter().map(|o| o.as_deref()).collect::<Vec<_>>(),
+        )),
+        Arc::new(StringArray::from(
             steps
                 .iter()
                 .map(|s| s.input_text.as_deref())
@@ -875,6 +938,12 @@ fn write_steps_parquet(steps: &[StepRecord], path: &Path) -> Result<u64> {
         )),
         Arc::new(StringArray::from(
             mask_jsons.iter().map(|o| o.as_deref()).collect::<Vec<_>>(),
+        )),
+        Arc::new(StringArray::from(
+            step_meta_jsons
+                .iter()
+                .map(|o| o.as_deref())
+                .collect::<Vec<_>>(),
         )),
         Arc::new(StringArray::from(
             steps

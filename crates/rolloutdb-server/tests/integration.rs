@@ -606,4 +606,116 @@ async fn end_to_end_rest_proxy_sse_mcp_and_exports() {
         .await
         .unwrap();
     assert_eq!(no_down_audit["total_matches"], 1);
+
+    // 10. Hybrid RRF Search + OTLP /v1/traces + MCP hybrid_search
+    let otlp_resp: Value = client
+        .post(format!("{base}/v1/traces"))
+        .json(&json!({
+            "resourceSpans": [{
+                "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "otel-agent" } }] },
+                "scopeSpans": [{
+                    "spans": [{
+                        "traceId": "trace_otlp_01",
+                        "spanId": "sp_otlp_01",
+                        "name": "chat claude-sonnet-4",
+                        "startTimeUnixNano": "1735290000000000000",
+                        "endTimeUnixNano": "1735290000500000000",
+                        "attributes": [
+                            { "key": "gen_ai.request.model", "value": { "stringValue": "claude-sonnet-4" } },
+                            { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "250" } },
+                            { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "40" } },
+                            { "key": "gen_ai.completion", "value": { "stringValue": "HTTP 401 Unauthorized oauth token expired" } }
+                        ]
+                    }]
+                }]
+            }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(otlp_resp["ingested_runs"], 1);
+
+    // Multi-batch OTLP appends second span without wiping first span!
+    let otlp_resp2: Value = client
+        .post(format!("{base}/v1/traces"))
+        .header("x-rolloutdb-redact", "redact")
+        .json(&json!({
+            "resourceSpans": [{
+                "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "otel-agent" } }] },
+                "scopeSpans": [{
+                    "spans": [{
+                        "traceId": "trace_otlp_01",
+                        "spanId": "sp_otlp_02",
+                        "parentSpanId": "sp_otlp_01",
+                        "name": "tool.retry_auth",
+                        "startTimeUnixNano": "1735290000600000000",
+                        "endTimeUnixNano": "1735290000900000000",
+                        "attributes": [
+                            { "key": "gen_ai.tool.name", "value": { "stringValue": "auth_refresh" } },
+                            { "key": "gen_ai.tool.result", "value": { "stringValue": "Refreshed for bob@corp.dev" } }
+                        ]
+                    }]
+                }]
+            }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(otlp_resp2["ingested_runs"], 1);
+    let otlp_merged = store.get_run_detail("otlp_trace_otlp_01").unwrap();
+    assert_eq!(otlp_merged.steps.len(), 2);
+    assert!(!otlp_merged.steps[1].output_text.as_deref().unwrap().contains("bob@corp.dev"));
+
+    // FTS5 punctuation / quotes never return 500
+    assert_eq!(
+        client
+            .get(format!("{base}/api/v1/search/fts?q=foo-bar%20C%2B%2B%20%22unclosed"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::OK
+    );
+
+    // Hybrid search finds OTLP trace via semantic concept ("login credential rejected")
+    let hyb: Value = client
+        .get(format!("{base}/api/v1/search/hybrid?q=login%20credential%20rejected&limit=5"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(hyb["count"].as_u64().unwrap() >= 1);
+    assert_eq!(hyb["hits"][0]["run_id"], "otlp_trace_otlp_01");
+
+    // ATQL HYBRID SEARCH with trailing semicolon
+    let atql_hyb: Value = client
+        .post(format!("{base}/api/v1/query"))
+        .json(&json!({ "query": "HYBRID SEARCH 'redis connection timeout' LIMIT 5;" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(atql_hyb["row_count"].as_u64().unwrap() >= 1);
+
+    // MCP tools/list now has 12 tools including hybrid_search
+    let mcp_tools: Value = client
+        .post(format!("{base}/mcp"))
+        .json(&json!({ "jsonrpc": "2.0", "id": 42, "method": "tools/list" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mcp_tools["result"]["tools"].as_array().unwrap().len(), 12);
 }

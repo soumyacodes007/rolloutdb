@@ -1144,6 +1144,12 @@ impl RolloutStore {
             FROM steps WHERE span_id = ?4",
         )?;
 
+        let mut copy_emb_stmt = tx.prepare_cached(
+            "INSERT INTO step_embeddings (span_id, run_id, dim, scale, vec_i8, source)
+             SELECT ?1, ?2, dim, scale, vec_i8, source
+             FROM step_embeddings WHERE span_id = ?3",
+        )?;
+
         for s in &kept {
             let new_span = &span_remap[&s.span_id];
             let new_parent = s
@@ -1152,6 +1158,7 @@ impl RolloutStore {
                 .and_then(|p| span_remap.get(p))
                 .cloned();
             copy_stmt.execute(params![new_span, &child_run_id, &new_parent, &s.span_id])?;
+            copy_emb_stmt.execute(params![new_span, &child_run_id, &s.span_id])?;
             for h in &s.block_hashes {
                 inc_ref.execute(params![h])?;
             }
@@ -1161,6 +1168,7 @@ impl RolloutStore {
         }
         drop(inc_ref);
         drop(copy_stmt);
+        drop(copy_emb_stmt);
 
         let fork_id = format!("fk_{}", Uuid::new_v4().simple());
         tx.execute(

@@ -1,11 +1,17 @@
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
+use futures_util::StreamExt;
 use rolloutdb_core::{IngestRunRequest, RlExportOptions, RolloutStore, RunFilter};
 use rolloutdb_redact::RedactMode;
 use rolloutdb_server::{build_router, mcp::run_mcp_stdio, seed::seed_demo_data, AppState};
-use std::path::PathBuf;
+use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tracing_subscriber::EnvFilter;
+
+const MAX_REMOTE_INGEST_BYTES: usize = 128 * 1024 * 1024; // 128 MiB cap
 
 #[derive(Parser)]
 #[command(
@@ -46,15 +52,28 @@ enum Commands {
     },
     /// Populate the database with realistic multi-turn SWE/RL trajectories & cache busts
     Seed,
-    /// Ingest trajectories from a JSON or JSONL file
+    /// Ingest trajectories from JSON, JSONL, OTLP, Harbor/Inspect .eval, ATIF, Parquet dir, HTTP(S) URL, or hf://datasets/...
     Ingest {
-        path: PathBuf,
+        /// Local file/dir path, http(s):// URL, or hf://datasets/<owner>/<repo>/<path>
+        source: String,
         /// On-ingest secret & PII redaction mode: off | audit | redact
         #[arg(long, env = "ROLLOUTDB_REDACT", default_value = "audit")]
         redact: String,
         /// Shorthand flag to enforce on-ingest secret & PII redaction
         #[arg(long)]
         redact_pii: bool,
+        /// Allow fetching remote URLs on loopback / private LAN addresses (cloud metadata IPs remain blocked)
+        #[arg(long)]
+        allow_private_net: bool,
+    },
+    /// Search steps using Hybrid BM25+Vector RRF (default) or lexical FTS5 BM25
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Use lexical BM25 only instead of Hybrid RRF
+        #[arg(long)]
+        bm25_only: bool,
     },
     /// Execute a read-only SQL or ATQL query
     Query {
@@ -137,7 +156,7 @@ async fn shutdown_signal() {
     eprintln!("\nShutting down RolloutDB gracefully...");
 }
 
-fn ensure_parent_dir(path: &std::path::Path) -> Result<()> {
+fn ensure_parent_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -146,30 +165,180 @@ fn ensure_parent_dir(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Strictly validate and resolve `hf://datasets/<owner>/<repo>/<file_path>` into a Hugging Face HTTPS URL.
+/// Rejects empty segments, `.` / `..` traversal, query strings, fragments, backslashes, and whitespace.
+fn resolve_hf_url(src: &str) -> Result<Option<String>> {
+    let Some(rest) = src.strip_prefix("hf://datasets/") else {
+        return Ok(None);
+    };
+    if rest.chars().any(|c| c.is_whitespace() || c == '?' || c == '#' || c == '\\') {
+        bail!("invalid hf://datasets/ URI: contains disallowed characters");
+    }
+    let segments: Vec<&str> = rest.split('/').collect();
+    if segments.len() < 3 {
+        bail!("invalid hf://datasets/ URI: expected hf://datasets/<owner>/<repo>/<path>");
+    }
+    for seg in &segments {
+        if seg.is_empty() || *seg == "." || *seg == ".." {
+            bail!("invalid hf://datasets/ URI: empty or traversal path segment");
+        }
+    }
+    let owner = segments[0];
+    let repo = segments[1];
+    let file_path = segments[2..].join("/");
+    Ok(Some(format!(
+        "https://huggingface.co/datasets/{owner}/{repo}/resolve/main/{file_path}"
+    )))
+}
+
+fn is_cloud_metadata_or_link_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_link_local() || v4 == Ipv4Addr::new(169, 254, 169, 254),
+        IpAddr::V6(v6) => {
+            // fe80::/10 link-local or AWS IMDSv2 fd00:ec2::254
+            let segs = v6.segments();
+            (segs[0] & 0xffc0) == 0xfe80
+                || v6 == Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
+        }
+    }
+}
+
+fn is_disallowed_ip(ip: IpAddr, allow_private_net: bool) -> bool {
+    if is_cloud_metadata_or_link_local(ip) {
+        return true;
+    }
+    if allow_private_net {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // fc00::/7 ULA
+                || v6.to_ipv4_mapped().is_some_and(|m| is_disallowed_ip(IpAddr::V4(m), false))
+        }
+    }
+}
+
+async fn validate_remote_url(raw_url: &str, allow_private_net: bool) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(raw_url)?;
+    let scheme = url.scheme();
+    if scheme != "https" && scheme != "http" {
+        bail!("unsupported URL scheme '{scheme}' (expected http or https)");
+    }
+    let Some(host) = url.host_str() else {
+        bail!("URL missing host");
+    };
+    let port = url.port_or_known_default().unwrap_or(443);
+
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        if is_disallowed_ip(ip, allow_private_net) {
+            bail!("blocked remote ingest target IP {ip} (pass --allow-private-net for private LAN/loopback)");
+        }
+        return Ok(url);
+    }
+
+    let addrs = tokio::net::lookup_host((host, port)).await?;
+    let mut saw_any = false;
+    for sa in addrs {
+        saw_any = true;
+        if is_disallowed_ip(sa.ip(), allow_private_net) {
+            bail!(
+                "blocked remote ingest host '{host}' resolving to disallowed IP {} (pass --allow-private-net for private LAN/loopback)",
+                sa.ip()
+            );
+        }
+    }
+    if !saw_any {
+        bail!("failed to resolve host '{host}'");
+    }
+    Ok(url)
+}
+
+async fn fetch_remote_bytes(raw_url: &str, allow_private_net: bool) -> Result<Vec<u8>> {
+    let url = validate_remote_url(raw_url, allow_private_net).await?;
+    let allow_priv = allow_private_net;
+    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects (max 5)");
+        }
+        if let Some(prev) = attempt.previous().last() {
+            if prev.scheme() == "https" && attempt.url().scheme() == "http" {
+                return attempt.error("refusing HTTPS to HTTP redirect downgrade");
+            }
+        }
+        if let Some(host) = attempt.url().host_str() {
+            if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+                if is_disallowed_ip(ip, allow_priv) {
+                    return attempt.error("refusing redirect to disallowed IP");
+                }
+            }
+        }
+        attempt.follow()
+    });
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(120))
+        .redirect(redirect_policy)
+        .build()?;
+
+    let resp = client.get(url).send().await?.error_for_status()?;
+    if let Some(cl) = resp.content_length() {
+        if cl as usize > MAX_REMOTE_INGEST_BYTES {
+            bail!(
+                "remote payload ({cl} bytes) exceeds {} MiB ingest safety cap",
+                MAX_REMOTE_INGEST_BYTES / (1024 * 1024)
+            );
+        }
+    }
+
+    let mut buf = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        if buf.len().saturating_add(bytes.len()) > MAX_REMOTE_INGEST_BYTES {
+            bail!(
+                "remote payload exceeded {} MiB ingest safety cap",
+                MAX_REMOTE_INGEST_BYTES / (1024 * 1024)
+            );
+        }
+        buf.extend_from_slice(&bytes);
+    }
+    Ok(buf)
+}
+
+fn resolve_local_parquet_pair(path: &Path) -> Result<(PathBuf, PathBuf)> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if file_name == "steps.parquet" {
+        let runs_p = path.with_file_name("runs.parquet");
+        if !runs_p.exists() {
+            bail!(
+                "cannot import '{}' alone: sibling '{}' not found",
+                path.display(),
+                runs_p.display()
+            );
+        }
+        return Ok((runs_p, path.to_path_buf()));
+    }
+    let steps_p = path.with_file_name("steps.parquet");
+    Ok((path.to_path_buf(), steps_p))
+}
+
 fn parse_ingest_file(content: &str) -> Result<Vec<IngestRunRequest>> {
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    if trimmed.starts_with('[') {
-        return Ok(serde_json::from_str(trimmed)?);
-    }
-    if trimmed.starts_with('{') {
-        // Support pretty-printed single-run JSON objects before falling back to JSONL!
-        if let Ok(single) = serde_json::from_str::<IngestRunRequest>(trimmed) {
-            return Ok(vec![single]);
-        }
-    }
-    let mut list = Vec::new();
-    for (idx, line) in trimmed.lines().enumerate() {
-        let l = line.trim();
-        if !l.is_empty() {
-            let item: IngestRunRequest = serde_json::from_str(l)
-                .map_err(|e| anyhow::anyhow!("JSONL parse error on line {}: {e}", idx + 1))?;
-            list.push(item);
-        }
-    }
-    Ok(list)
+    Ok(rolloutdb_core::importers::parse_auto_format(content)?)
 }
 
 #[tokio::main]
@@ -229,19 +398,104 @@ async fn main() -> Result<()> {
             println!("Seeded {n} trajectories into {}", cli.db.display());
         }
         Commands::Ingest {
-            path,
+            source,
             redact,
             redact_pii,
+            allow_private_net,
         } => {
             let mut redact_mode = RedactMode::from_str_opt(&redact)
                 .ok_or_else(|| anyhow::anyhow!("invalid --redact mode '{redact}' (expected off, audit, redact)"))?;
             if redact_pii {
                 redact_mode = RedactMode::Redact;
             }
-            let content = std::fs::read_to_string(&path)?;
-            let reqs = parse_ingest_file(&content)?;
-            let res = store.ingest_runs_batch_with_redact(reqs, redact_mode)?;
-            println!("Ingested {} runs (redact={}).", res.len(), redact_mode.as_str());
+
+            let remote_url = if let Some(hf_url) = resolve_hf_url(&source)? {
+                Some(hf_url)
+            } else if source.starts_with("http://") || source.starts_with("https://") {
+                Some(source.clone())
+            } else {
+                None
+            };
+
+            if let Some(url) = remote_url {
+                let bytes = fetch_remote_bytes(&url, allow_private_net).await?;
+                let is_parquet = url.to_ascii_lowercase().ends_with(".parquet")
+                    || (bytes.len() >= 4 && &bytes[..4] == b"PAR1");
+                if is_parquet {
+                    let mut tmp = tempfile::NamedTempFile::new()?;
+                    tmp.write_all(&bytes)?;
+                    tmp.flush()?;
+                    let dummy_steps = tmp.path().with_file_name("__no_remote_steps__.parquet");
+                    let n = rolloutdb_core::importers::import_parquet_dir(
+                        &store,
+                        tmp.path(),
+                        &dummy_steps,
+                        redact_mode,
+                    )?;
+                    println!(
+                        "Imported {n} runs from remote Parquet {} (redact={}).",
+                        url,
+                        redact_mode.as_str()
+                    );
+                } else {
+                    let text = String::from_utf8(bytes)
+                        .map_err(|_| anyhow::anyhow!("remote file is not valid UTF-8 text"))?;
+                    let reqs = parse_ingest_file(&text)?;
+                    let res = store.ingest_runs_batch_with_redact(reqs, redact_mode)?;
+                    println!(
+                        "Ingested {} runs from {} (redact={}).",
+                        res.len(),
+                        url,
+                        redact_mode.as_str()
+                    );
+                }
+            } else {
+                let path = PathBuf::from(&source);
+                if path.is_dir() && path.join("runs.parquet").exists() {
+                    let n = rolloutdb_core::importers::import_parquet_dir(
+                        &store,
+                        path.join("runs.parquet"),
+                        path.join("steps.parquet"),
+                        redact_mode,
+                    )?;
+                    println!(
+                        "Imported {n} runs from Parquet dir {} (redact={}).",
+                        path.display(),
+                        redact_mode.as_str()
+                    );
+                } else if path.extension().and_then(|e| e.to_str()) == Some("parquet") {
+                    let (runs_p, steps_p) = resolve_local_parquet_pair(&path)?;
+                    let n = rolloutdb_core::importers::import_parquet_dir(
+                        &store,
+                        &runs_p,
+                        &steps_p,
+                        redact_mode,
+                    )?;
+                    println!(
+                        "Imported {n} runs from Parquet {} (redact={}).",
+                        runs_p.display(),
+                        redact_mode.as_str()
+                    );
+                } else {
+                    let content = std::fs::read_to_string(&path)?;
+                    let reqs = parse_ingest_file(&content)?;
+                    let res = store.ingest_runs_batch_with_redact(reqs, redact_mode)?;
+                    println!("Ingested {} runs (redact={}).", res.len(), redact_mode.as_str());
+                }
+            }
+        }
+        Commands::Search {
+            query,
+            limit,
+            bm25_only,
+        } => {
+            if bm25_only {
+                let hits = store.search_steps_fts(&query, limit)?;
+                println!("{}", serde_json::to_string_pretty(&hits)?);
+            } else {
+                let hits = store.hybrid_search(&query, limit, None, None)?;
+                println!("{}", serde_json::to_string_pretty(&hits)?);
+            }
         }
         Commands::Query { query, json } => {
             let res = store.execute_atql(&query, None)?;
@@ -411,5 +665,34 @@ mod tests {
 
         assert_eq!(format_bind_addr("::1", 8787), "[::1]:8787");
         assert_eq!(format_bind_addr("127.0.0.1", 8787), "127.0.0.1:8787");
+    }
+
+    #[test]
+    fn validates_hf_urls_ssrf_ips_and_steps_parquet_pairing() {
+        assert_eq!(
+            resolve_hf_url("hf://datasets/org/repo/data/train.jsonl").unwrap(),
+            Some("https://huggingface.co/datasets/org/repo/resolve/main/data/train.jsonl".into())
+        );
+        assert!(resolve_hf_url("hf://datasets/org/repo/../secret").is_err());
+        assert!(resolve_hf_url("hf://datasets/org/repo/file.json?x=1").is_err());
+        assert!(resolve_hf_url("hf://datasets//repo/file.json").is_err());
+        assert!(resolve_hf_url("hf://datasets/org/repo").is_err());
+
+        // Cloud metadata IP always blocked even with allow_private_net=true
+        assert!(is_disallowed_ip("169.254.169.254".parse().unwrap(), true));
+        assert!(is_disallowed_ip("127.0.0.1".parse().unwrap(), false));
+        assert!(!is_disallowed_ip("127.0.0.1".parse().unwrap(), true));
+
+        // steps.parquet without sibling runs.parquet returns clear error instead of self-aliasing
+        let dir = tempfile::tempdir().unwrap();
+        let steps_only = dir.path().join("steps.parquet");
+        std::fs::write(&steps_only, b"PAR1").unwrap();
+        assert!(resolve_local_parquet_pair(&steps_only).is_err());
+
+        let runs_p = dir.path().join("runs.parquet");
+        std::fs::write(&runs_p, b"PAR1").unwrap();
+        let (r, s) = resolve_local_parquet_pair(&steps_only).unwrap();
+        assert_eq!(r, runs_p);
+        assert_eq!(s, steps_only);
     }
 }

@@ -357,6 +357,96 @@ pub async fn search_fts(
     Ok(Json(json!({ "hits": hits, "count": hits.len() })))
 }
 
+pub async fn search_hybrid_get(
+    State(state): State<AppState>,
+    Query(q): Query<FtsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let hits = run_blocking(state.store.clone(), move |s| {
+        s.hybrid_search(&q.q, q.limit.unwrap_or(30), None, None)
+    })
+    .await?;
+    Ok(Json(json!({ "hits": hits, "count": hits.len(), "fusion": "rrf_k60" })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HybridSearchBody {
+    #[serde(default)]
+    pub query: String,
+    pub limit: Option<u32>,
+    pub embedding: Option<Vec<f32>>,
+    pub source: Option<String>,
+}
+
+pub async fn search_hybrid_post(
+    State(state): State<AppState>,
+    Json(body): Json<HybridSearchBody>,
+) -> Result<Json<Value>, ApiError> {
+    let hits = run_blocking(state.store.clone(), move |s| {
+        s.hybrid_search(
+            &body.query,
+            body.limit.unwrap_or(30),
+            body.embedding.as_deref(),
+            body.source.as_deref(),
+        )
+    })
+    .await?;
+    Ok(Json(json!({ "hits": hits, "count": hits.len(), "fusion": "rrf_k60" })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertEmbeddingBody {
+    pub embedding: Vec<f32>,
+    #[serde(default = "default_ext_source")]
+    pub source: String,
+}
+
+fn default_ext_source() -> String {
+    "external".into()
+}
+
+pub async fn upsert_embedding(
+    State(state): State<AppState>,
+    Path(span_id): Path<String>,
+    Json(body): Json<UpsertEmbeddingBody>,
+) -> Result<Json<Value>, ApiError> {
+    let sid = span_id.clone();
+    run_blocking(state.store.clone(), move |s| {
+        s.upsert_step_embedding(&sid, &body.embedding, &body.source)
+    })
+    .await?;
+    Ok(Json(json!({ "span_id": span_id, "stored": true })))
+}
+
+/// OpenTelemetry OTLP/HTTP JSON trace receiver (`POST /v1/traces`, `gen_ai.*` semantic conventions).
+/// Merges multi-batch spans belonging to the same `traceId` without wiping earlier batches.
+pub async fn otlp_ingest_traces(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let mode = resolve_redact_mode(&headers, state.default_redact_mode)?;
+    let summaries = run_blocking(state.store.clone(), move |s| {
+        let runs = rolloutdb_core::importers::parse_otlp_traces_json(&payload)?;
+        s.ingest_otlp_runs(runs, mode)
+    })
+    .await?;
+    for r in summaries.iter().take(20) {
+        state.emit(
+            "run_ingested",
+            &r.run_id,
+            format!("OTLP ingested {} ({} spans)", r.name, r.step_count),
+        );
+    }
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "partialSuccess": {},
+            "ingested_runs": summaries.len(),
+            "run_ids": summaries.iter().map(|r| &r.run_id).collect::<Vec<_>>()
+        })),
+    ))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SeqMatchQuery {
     pub pattern: String,

@@ -122,6 +122,20 @@ CREATE INDEX IF NOT EXISTS idx_redactions_rule ON redaction_events(rule_name);
 CREATE INDEX IF NOT EXISTS idx_redactions_created ON redaction_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_redactions_run_created ON redaction_events(run_id, created_at DESC);
 
+-- Quantized i8 dense vector embeddings for offline + external hybrid RRF retrieval
+CREATE TABLE IF NOT EXISTS step_embeddings (
+    span_id   TEXT NOT NULL REFERENCES steps(span_id) ON DELETE CASCADE,
+    run_id    TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    dim       INTEGER NOT NULL,
+    scale     REAL NOT NULL,
+    vec_i8    BLOB NOT NULL,
+    source    TEXT NOT NULL DEFAULT 'builtin_ngram_256',
+    PRIMARY KEY (span_id, source)
+);
+
+CREATE INDEX IF NOT EXISTS idx_step_embeddings_run ON step_embeddings(run_id);
+CREATE INDEX IF NOT EXISTS idx_step_embeddings_dim_source ON step_embeddings(dim, source);
+
 -- FTS5 BM25 full-text search index keyed by steps.rowid for O(log N) inserts/updates/deletes
 CREATE VIRTUAL TABLE IF NOT EXISTS steps_fts USING fts5(
     span_id UNINDEXED,

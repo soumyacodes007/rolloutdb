@@ -401,7 +401,7 @@ fn re_top_errors() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?is)^TOP\s+ERRORS(?:\s+DATASET\s+(?:'([^']+)'|"([^"]+)"))?(?:\s+TASK\s+(?:'([^']+)'|"([^"]+)"))?(?:\s+LIMIT\s+(\S+))?\s*;?$"#,
+            r#"(?is)^TOP\s+ERRORS(?:\s+DATASET\s+(?:'([^']+)'|"([^"]+)"))?(?:\s+TASK\s+(?:'([^']+)'|"([^"]+)"))?(?:\s+LIMIT\s+([^\s;]+))?\s*;?$"#,
         )
         .unwrap()
     })
@@ -410,7 +410,7 @@ fn re_top_errors() -> &'static Regex {
 fn re_fork() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?is)^FORK\s+(?:'([^']+)'|"([^"]+)")\s+AT\s+STEP\s+(\S+)\s*;?$"#).unwrap()
+        Regex::new(r#"(?is)^FORK\s+(?:'([^']+)'|"([^"]+)")\s+AT\s+STEP\s+([^\s;]+)\s*;?$"#).unwrap()
     })
 }
 
@@ -418,9 +418,17 @@ fn re_mine_dpo() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?is)^MINE\s+DPO\s+PAIRS(?:\s+DATASET\s+(?:'([^']+)'|"([^"]+)"))?(?:\s+MIN_MARGIN\s+(\S+))?(?:\s+LIMIT\s+(\S+))?\s*;?$"#,
+            r#"(?is)^MINE\s+DPO\s+PAIRS(?:\s+DATASET\s+(?:'([^']+)'|"([^"]+)"))?(?:\s+MIN_MARGIN\s+([^\s;]+))?(?:\s+LIMIT\s+([^\s;]+))?\s*;?$"#,
         )
         .unwrap()
+    })
+}
+
+fn re_hybrid_search() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?is)^HYBRID\s+SEARCH\s+(?:'([^']+)'|"([^"]+)")(?:\s+LIMIT\s+([^\s;]+))?\s*;?$"#)
+            .unwrap()
     })
 }
 
@@ -836,6 +844,53 @@ impl RolloutStore {
                 elapsed_ms,
                 summary: format!("Mined {} DPO preference pairs", pairs.len()),
                 payload: Some(serde_json::to_value(&pairs)?),
+            });
+        }
+
+        if let Some(caps) = re_hybrid_search().captures(trimmed) {
+            let q = cap_either(&caps, 1, 2).unwrap();
+            let lim: u32 = match caps.get(3) {
+                Some(m) => m
+                    .as_str()
+                    .parse()
+                    .map_err(|_| RolloutError::QueryParse(format!("invalid LIMIT '{}'", m.as_str())))?,
+                None => 25,
+            };
+            let hits = self.hybrid_search(q, lim, None, None)?;
+            let rows: Vec<Vec<Value>> = hits
+                .iter()
+                .map(|h| {
+                    vec![
+                        json!(h.run_id),
+                        json!(h.step_index),
+                        json!(h.kind),
+                        json!(h.tool_name.as_deref().unwrap_or(&h.name)),
+                        json!(h.matched_by),
+                        json!(h.rrf_score),
+                        json!(h.vector_score),
+                        json!(h.snippet),
+                    ]
+                })
+                .collect();
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+            return Ok(QueryResult {
+                kind: "hybrid_search".into(),
+                columns: vec![
+                    "run_id".into(),
+                    "step".into(),
+                    "kind".into(),
+                    "name".into(),
+                    "matched_by".into(),
+                    "rrf_score".into(),
+                    "vec_sim".into(),
+                    "snippet".into(),
+                ],
+                row_count: rows.len(),
+                rows,
+                truncated: false,
+                elapsed_ms,
+                summary: format!("{} hybrid RRF hits for '{}'", hits.len(), q),
+                payload: Some(serde_json::to_value(&hits)?),
             });
         }
 
