@@ -2,6 +2,7 @@ pub mod api;
 pub mod mcp;
 pub mod proxy;
 pub mod seed;
+pub mod ui;
 
 use axum::http::{header, HeaderName, Method};
 use axum::routing::{delete, get, patch, post};
@@ -118,6 +119,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/messages", post(proxy::anthropic_messages))
         // Built-In Streamable HTTP MCP Server
         .route("/mcp", post(mcp::mcp_http_handler))
+        // Embedded LangSmith-Style Studio UI (single binary, zero external server)
+        .fallback(ui::static_handler)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .layer(cors)
         .layer(TraceLayer::new_for_http())

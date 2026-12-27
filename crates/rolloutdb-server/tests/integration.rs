@@ -140,7 +140,24 @@ async fn end_to_end_rest_proxy_sse_mcp_and_exports() {
 
     let client = reqwest::Client::new();
 
-    // 1. Health, CORS preflight & Stats
+    // 1. Health, Embedded Studio UI, CORS preflight & Stats
+    let ui_html = client
+        .get(format!("{base}/"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(ui_html.contains("RolloutDB Studio"));
+
+    let missing_api = client
+        .get(format!("{base}/api/v1/does_not_exist"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_api.status(), reqwest::StatusCode::NOT_FOUND);
+
     let health: Value = client
         .get(format!("{base}/health"))
         .send()

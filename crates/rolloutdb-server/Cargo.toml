@@ -20,3 +20,5 @@ tower-http.workspace = true
 reqwest.workspace = true
 tracing.workspace = true
 tempfile = "3"
+rust-embed = "8"
+mime_guess = "2"
