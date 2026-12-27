@@ -20,6 +20,12 @@ pub enum RolloutError {
     #[error("query rejected: {0}")]
     QueryRejected(String),
 
+    #[error("query parse error: {0}")]
+    QueryParse(String),
+
+    #[error("unsafe query: {0}")]
+    UnsafeQuery(String),
+
     #[error("codec error: {0}")]
     Codec(String),
 }

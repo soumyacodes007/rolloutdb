@@ -13,7 +13,7 @@ use crate::token_codec::{
 };
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -21,6 +21,9 @@ use uuid::Uuid;
 
 pub struct RolloutStore {
     pub(crate) conn: Mutex<Connection>,
+    /// Dedicated read-only connection for file-backed stores so arbitrary read-only SQL queries
+    /// never block concurrent WAL writers and are enforced read-only at the SQLite file-open layer.
+    pub(crate) ro_conn: Option<Mutex<Connection>>,
 }
 
 impl RolloutStore {
@@ -30,10 +33,16 @@ impl RolloutStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(&path)?;
         init_schema(&conn)?;
+        let ro = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        ro.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;")?;
         Ok(Self {
             conn: Mutex::new(conn),
+            ro_conn: Some(Mutex::new(ro)),
         })
     }
 
@@ -42,6 +51,7 @@ impl RolloutStore {
         init_schema(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            ro_conn: None,
         })
     }
 
@@ -289,7 +299,13 @@ impl RolloutStore {
         Ok(out)
     }
 
-    pub fn list_runs(&self, filter: &RunFilter) -> Result<Vec<RunSummary>> {
+    /// Internal helper used by exports, GRPO/DPO mining, and `seq_match` that does NOT
+    /// silently truncate to 100/1000 runs unless an explicit `limit` is provided on `filter`.
+    pub(crate) fn list_runs_internal(
+        &self,
+        filter: &RunFilter,
+        default_cap: Option<usize>,
+    ) -> Result<(Vec<RunSummary>, bool)> {
         let conn = self.conn.lock();
         let mut clauses: Vec<String> = Vec::new();
         let mut bind_values: Vec<rusqlite::types::Value> = Vec::new();
@@ -355,12 +371,23 @@ impl RolloutStore {
         } else {
             format!("WHERE {}", clauses.join(" AND "))
         };
-        let limit = filter.limit.unwrap_or(100).min(1000) as i64;
+        let eff_limit = filter.limit.map(|l| l as usize).or(default_cap);
         let offset = filter.offset.unwrap_or(0) as i64;
-        let lim_idx = bind_values.len() + 1;
-        let off_idx = bind_values.len() + 2;
-        bind_values.push(limit.into());
-        bind_values.push(offset.into());
+
+        let tail_sql = if let Some(cap) = eff_limit {
+            let lim_idx = bind_values.len() + 1;
+            let off_idx = bind_values.len() + 2;
+            // Fetch cap + 1 to detect truncation accurately
+            bind_values.push(((cap as i64).saturating_add(1)).into());
+            bind_values.push(offset.into());
+            format!("LIMIT ?{lim_idx} OFFSET ?{off_idx}")
+        } else if offset > 0 {
+            let off_idx = bind_values.len() + 1;
+            bind_values.push(offset.into());
+            format!("LIMIT -1 OFFSET ?{off_idx}")
+        } else {
+            String::new()
+        };
 
         let sql = format!(
             "SELECT r.run_id, r.project, r.dataset, r.task_id, r.name, r.model, r.status, r.reward,
@@ -371,7 +398,7 @@ impl RolloutStore {
              FROM runs r
              {where_sql}
              ORDER BY r.created_at DESC
-             LIMIT ?{lim_idx} OFFSET ?{off_idx}"
+             {tail_sql}"
         );
 
         let mut stmt = conn.prepare(&sql)?;
@@ -380,7 +407,24 @@ impl RolloutStore {
         for r in rows {
             out.push(r?);
         }
-        Ok(out)
+        let truncated = if let Some(cap) = eff_limit {
+            if out.len() > cap {
+                out.truncate(cap);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        Ok((out, truncated))
+    }
+
+    pub fn list_runs(&self, filter: &RunFilter) -> Result<Vec<RunSummary>> {
+        let mut bounded = filter.clone();
+        bounded.limit = Some(filter.limit.unwrap_or(100).min(1000));
+        let (rows, _) = self.list_runs_internal(&bounded, Some(100))?;
+        Ok(rows)
     }
 
     pub fn get_run_detail(&self, run_id: &str) -> Result<RunDetail> {
