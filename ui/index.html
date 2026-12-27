@@ -10,14 +10,15 @@
         if (t === 'dark') {
           document.documentElement.classList.add('dark');
           document.querySelector('meta[name="color-scheme"]').content = 'dark';
-        } else if (t === 'light') {
+        } else {
+          document.documentElement.classList.remove('dark');
           document.querySelector('meta[name="color-scheme"]').content = 'light';
         }
       } catch (e) {}
     </script>
-    <title>RolloutDB Studio — AI Agent Trajectory Engine</title>
+    <title>RolloutDB Studio — Trajectory Observability &amp; RLVR Engine</title>
   </head>
-  <body class="antialiased">
+  <body class="antialiased selection:bg-teal-500/20 selection:text-teal-900 dark:selection:text-teal-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

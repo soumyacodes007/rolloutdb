@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  CheckCircle2,
-  GitCompare,
-  Sparkles,
-  Wrench,
-} from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Wrench } from 'lucide-react';
 import {
   fetchDiff,
   fetchTopErrors,
@@ -15,7 +8,7 @@ import {
   formatTokens,
 } from '../api';
 import type { DiffRow, DiffStepSide, ErrorCluster, RunSummary, TrajectoryDiff } from '../types';
-import { StatusPill } from './RunsExplorer';
+import { StatusDot } from './RunsExplorer';
 
 interface DiffLabProps {
   runs: RunSummary[];
@@ -57,7 +50,6 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
 
   const diffReqRef = useRef(0);
   const errReqRef = useRef(0);
-
   const runIds = useMemo(() => new Set(runs.map((r) => r.run_id)), [runs]);
 
   useEffect(() => {
@@ -128,56 +120,35 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
     return Array.from(s).sort();
   }, [runs]);
 
-  const deltaAccent = (v: number): 'red' | 'emerald' | 'slate' =>
-    v > 0 ? 'red' : v < 0 ? 'emerald' : 'slate';
+  const deltaTone = (v: number) =>
+    v > 0
+      ? 'text-red-600 dark:text-red-400'
+      : v < 0
+        ? 'text-emerald-700 dark:text-emerald-400'
+        : 'text-zinc-900 dark:text-zinc-100';
 
   return (
-    <div className="space-y-5">
-      {/* Header & Run Pickers */}
-      <header className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
-              <GitCompare className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-              Side-by-Side Trajectory Diff &amp; Divergence Lab
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              LCS-aligned step diff between any two rollouts to pinpoint the exact divergence step,
-              tool call mutation, and cost/latency delta.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={!runA || !runB}
-            onClick={() => {
-              const a = runA;
-              setRunA(runB);
-              setRunB(a);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" /> Swap A / B
-          </button>
-        </div>
-
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* Top Inline Comparison Toolbar */}
+      <section className="shrink-0 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 py-2.5 dark:border-zinc-800">
         {runs.length < 2 ? (
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
+          <div className="text-xs text-zinc-500">
             Ingest at least 2 trajectories to compare runs side by side.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <label
                 htmlFor="diff-run-a"
-                className="mb-1 block text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400"
+                className="shrink-0 font-mono text-[10.5px] font-semibold whitespace-nowrap text-zinc-500 uppercase"
               >
-                Left — Baseline (Run A)
+                Base A
               </label>
               <select
                 id="diff-run-a"
                 value={runA}
                 onChange={(e) => setRunA(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-7 min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
               >
                 <option value="" disabled>
                   Select baseline run...
@@ -185,24 +156,40 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
                 {runA && !runIds.has(runA) && <option value={runA}>{runA}</option>}
                 {runs.map((r) => (
                   <option key={r.run_id} value={r.run_id}>
-                    [{r.status}] {r.name} ({r.run_id}) — {r.step_count} steps
-                    {r.reward !== null ? ` • r=${r.reward.toFixed(2)}` : ''}
+                    [{r.status}] {r.name} ({r.run_id}) · {r.step_count} spans
+                    {r.reward !== null ? ` · r=${r.reward.toFixed(2)}` : ''}
                   </option>
                 ))}
               </select>
             </div>
-            <div>
+
+            <button
+              type="button"
+              disabled={!runA || !runB}
+              onClick={() => {
+                const a = runA;
+                setRunA(runB);
+                setRunB(a);
+              }}
+              title="Swap A / B"
+              aria-label="Swap A and B"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </button>
+
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <label
                 htmlFor="diff-run-b"
-                className="mb-1 block text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400"
+                className="shrink-0 font-mono text-[10.5px] font-semibold whitespace-nowrap text-zinc-500 uppercase"
               >
-                Right — Comparison (Run B)
+                Comp B
               </label>
               <select
                 id="diff-run-b"
                 value={runB}
                 onChange={(e) => setRunB(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-7 min-w-0 flex-1 truncate rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
               >
                 <option value="" disabled>
                   Select comparison run...
@@ -210,159 +197,142 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
                 {runB && !runIds.has(runB) && <option value={runB}>{runB}</option>}
                 {runs.map((r) => (
                   <option key={r.run_id} value={r.run_id}>
-                    [{r.status}] {r.name} ({r.run_id}) — {r.step_count} steps
-                    {r.reward !== null ? ` • r=${r.reward.toFixed(2)}` : ''}
+                    [{r.status}] {r.name} ({r.run_id}) · {r.step_count} spans
+                    {r.reward !== null ? ` · r=${r.reward.toFixed(2)}` : ''}
                   </option>
                 ))}
               </select>
             </div>
           </div>
         )}
-      </header>
+      </section>
 
-      {/* Diff Summary & Divergence Callout */}
       {diffError && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+          className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
         >
           {diffError}
         </div>
       )}
 
+      {/* Flat Divergence Telemetry Strip + Side-by-Side LCS Table */}
       {diffLoading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+        <div className="border-b border-zinc-200 px-4 py-8 text-center text-xs text-zinc-500 dark:border-zinc-800">
           Computing LCS trajectory alignment...
         </div>
       ) : diff ? (
-        <section className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-            <DeltaStat
+        <section className="border-b border-zinc-200 dark:border-zinc-800">
+          <div className="grid grid-cols-3 divide-x divide-y divide-zinc-200 border-b border-zinc-200 bg-[var(--surface-canvas)] lg:grid-cols-6 lg:divide-y-0 dark:divide-zinc-800 dark:border-zinc-800">
+            <StatCell
               label="First Divergence"
               value={
                 diff.first_divergence_row !== null
                   ? `Row #${diff.first_divergence_row}`
                   : 'Identical'
               }
-              accent={diff.first_divergence_row !== null ? 'amber' : 'emerald'}
-            />
-            <DeltaStat label="Equal Steps" value={String(diff.equal_steps)} accent="emerald" />
-            <DeltaStat
-              label="Modified / + / -"
-              value={`${diff.modified_steps} / +${diff.inserted_steps} / -${diff.deleted_steps}`}
-              accent={
-                diff.modified_steps + diff.inserted_steps + diff.deleted_steps > 0
-                  ? 'amber'
-                  : 'slate'
+              tone={
+                diff.first_divergence_row !== null
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
               }
             />
-            <DeltaStat
-              label="Token Delta (B-A)"
+            <StatCell
+              label="Equal Spans"
+              value={String(diff.equal_steps)}
+              tone="text-zinc-900 dark:text-zinc-100"
+            />
+            <StatCell
+              label="Mod / + / −"
+              value={`${diff.modified_steps} / +${diff.inserted_steps} / −${diff.deleted_steps}`}
+              tone="text-zinc-900 dark:text-zinc-100"
+            />
+            <StatCell
+              label="Token Δ (B−A)"
               value={`${diff.token_delta > 0 ? '+' : ''}${formatTokens(diff.token_delta)}`}
-              accent={deltaAccent(diff.token_delta)}
+              tone={deltaTone(diff.token_delta)}
             />
-            <DeltaStat
-              label="Cost Delta (B-A)"
+            <StatCell
+              label="Cost Δ (B−A)"
               value={`${diff.cost_delta_usd > 0 ? '+' : ''}${formatCost(diff.cost_delta_usd)}`}
-              accent={deltaAccent(diff.cost_delta_usd)}
+              tone={deltaTone(diff.cost_delta_usd)}
             />
-            <DeltaStat
-              label="Latency Delta (B-A)"
+            <StatCell
+              label="Latency Δ (B−A)"
               value={`${diff.duration_delta_ms > 0 ? '+' : ''}${formatDuration(diff.duration_delta_ms)}`}
-              accent={deltaAccent(diff.duration_delta_ms)}
+              tone={deltaTone(diff.duration_delta_ms)}
             />
           </div>
 
-          {diff.first_divergence_row !== null && diff.rows[diff.first_divergence_row] && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span>
-                  <strong>Divergence pinpointed at Row #{diff.first_divergence_row}</strong> (
-                  <code>{diff.rows[diff.first_divergence_row].op}</code>):{' '}
-                  {diff.rows[diff.first_divergence_row].detail}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenRun(diff.run_a.run_id)}
-                  className="rounded-md bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"
-                >
-                  Open Run A
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenRun(diff.run_b.run_id)}
-                  className="rounded-md bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"
-                >
-                  Open Run B
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Side-by-Side LCS Table */}
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div
-              tabIndex={0}
-              role="region"
-              aria-label="LCS side-by-side step diff"
-              className="overflow-x-auto"
-            >
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                    <th scope="col" className="w-12 px-3 py-2">
-                      Row
-                    </th>
-                    <th scope="col" className="w-24 px-3 py-2">
-                      Op
-                    </th>
-                    <th scope="col" className="px-3 py-2">
-                      Run A: {diff.run_a.name}
-                    </th>
-                    <th scope="col" className="px-3 py-2">
-                      Run B: {diff.run_b.name}
-                    </th>
-                    <th scope="col" className="w-56 px-3 py-2">
-                      Diagnostic
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {diff.rows.map((row, idx) => (
-                    <DiffTableRow
-                      key={idx}
-                      idx={idx}
-                      row={row}
-                      isFirstDiv={idx === diff.first_divergence_row}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="LCS side-by-side step diff"
+            className="overflow-x-auto"
+          >
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-zinc-200 bg-[var(--surface-subtle)] text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                  <th scope="col" className="w-12 py-2 pr-2 pl-4 font-medium">
+                    Row
+                  </th>
+                  <th scope="col" className="w-24 px-2 py-2 font-medium">
+                    Op
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onOpenRun(diff.run_a.run_id)}
+                      className="hover:text-zinc-900 hover:underline dark:hover:text-zinc-100"
+                    >
+                      A: {diff.run_a.name}
+                    </button>
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onOpenRun(diff.run_b.run_id)}
+                      className="hover:text-zinc-900 hover:underline dark:hover:text-zinc-100"
+                    >
+                      B: {diff.run_b.name}
+                    </button>
+                  </th>
+                  <th scope="col" className="w-56 py-2 pr-4 pl-3 font-medium">
+                    Diagnostic
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                {diff.rows.map((row, idx) => (
+                  <DiffTableRow
+                    key={idx}
+                    idx={idx}
+                    row={row}
+                    isFirstDiv={idx === diff.first_divergence_row}
+                  />
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       ) : null}
 
-      {/* Cohort Failure Clustering (Top Errors) */}
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/40">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">
-              <AlertTriangle className="h-4 w-4 text-red-500" />
-              Cohort Failure Clustering (TOP ERRORS)
+      {/* Cohort Failure Clustering (TOP ERRORS) */}
+      <section className="flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 py-2 dark:border-zinc-800">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">
+              Cohort Failure Clusters (TOP ERRORS)
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Normalized error signatures ranked by failing run impact across your evaluation cohort.
-            </p>
+            <span className="font-mono-num text-[11px] text-zinc-500">
+              {clusters.length} signatures
+            </span>
           </div>
           <select
             aria-label="Filter error clusters by dataset"
             value={datasetFilter}
             onChange={(e) => setDatasetFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="h-7 rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
           >
             <option value="">All Datasets</option>
             {datasets.map((d) => (
@@ -378,90 +348,93 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
             {clustersError}
           </div>
         ) : clustersLoading ? (
-          <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-            Clustering failure traces...
-          </div>
+          <div className="p-6 text-center text-xs text-zinc-500">Clustering failures...</div>
         ) : clusters.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 p-6 text-xs text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-4 w-4" /> Zero failing tool clusters detected.
+          <div className="flex items-center justify-center gap-2 p-8 text-xs text-emerald-700 dark:text-emerald-400">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Zero failing tool clusters detected.
           </div>
         ) : (
-          <div tabIndex={0} role="region" aria-label="Top error clusters table" className="overflow-x-auto">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Top error clusters table"
+            className="overflow-x-auto"
+          >
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/60 text-[11px] font-semibold text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-400">
-                  <th scope="col" className="px-4 py-2">
-                    Tool / Step
+                <tr className="border-b border-zinc-200 bg-[var(--surface-canvas)] text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                  <th scope="col" className="py-2 pr-3 pl-4 font-medium">
+                    Tool
                   </th>
-                  <th scope="col" className="px-3 py-2">
+                  <th scope="col" className="px-3 py-2 font-medium">
                     Normalized Error Signature
                   </th>
-                  <th scope="col" className="px-3 py-2 text-right">
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
                     Hits
                   </th>
-                  <th scope="col" className="px-3 py-2 text-right">
-                    Fail / Pass Runs
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
+                    Fail / Pass
                   </th>
-                  <th scope="col" className="w-36 px-3 py-2">
+                  <th scope="col" className="w-32 px-3 py-2 font-medium">
                     Fail Share
                   </th>
-                  <th scope="col" className="px-4 py-2">
+                  <th scope="col" className="py-2 pr-4 pl-3 font-medium">
                     Sample Runs
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {clusters.map((c, idx) => {
                   const pct = Math.round(c.failing_run_rate * 100);
                   return (
                     <tr
                       key={`${c.tool_name}-${idx}`}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                      className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50"
                     >
-                      <td className="px-4 py-2.5">
-                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                          <Wrench className="h-3 w-3 text-slate-500 dark:text-slate-400" />
+                      <td className="py-2 pr-3 pl-4">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-800 dark:text-zinc-200">
+                          <Wrench className="h-3 w-3 text-zinc-400" />
                           {c.tool_name}
                         </span>
                       </td>
-                      <td className="max-w-md px-3 py-2.5 font-mono text-[11px] text-red-700 dark:text-red-300">
+                      <td className="max-w-md px-3 py-2 font-mono text-[11px] text-red-700 dark:text-red-400">
                         <div className="truncate" title={c.error_signature}>
                           {c.error_signature}
                         </div>
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right font-medium text-slate-700 dark:text-slate-200">
+                      <td className="font-mono-num px-3 py-2 text-right text-zinc-700 dark:text-zinc-300">
                         {c.occurrence_count}
                       </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right">
-                        <span className="font-semibold text-red-600 dark:text-red-400">
+                      <td className="font-mono-num px-3 py-2 text-right">
+                        <span className="font-medium text-red-600 dark:text-red-400">
                           {c.failing_run_count}
-                        </span>{' '}
-                        /{' '}
-                        <span className="text-emerald-600 dark:text-emerald-400">
+                        </span>
+                        <span className="text-zinc-400"> / </span>
+                        <span className="text-emerald-700 dark:text-emerald-400">
                           {c.passing_run_count}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-2">
                         <div className="flex items-center gap-2">
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                          <div className="h-1 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
                             <div
                               className="h-full rounded-full bg-red-500"
                               style={{ width: `${Math.min(100, pct)}%` }}
                             />
                           </div>
-                          <span className="font-mono-num w-9 text-right text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono-num w-8 text-right text-[10.5px] text-zinc-500">
                             {pct}%
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="py-2 pr-4 pl-3">
                         <div className="flex flex-wrap gap-1">
                           {c.sample_run_ids.map((rid) => (
                             <button
                               key={rid}
                               type="button"
                               onClick={() => onOpenRun(rid)}
-                              className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-700 hover:bg-blue-100 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none dark:bg-blue-950/60 dark:text-blue-300"
+                              className="rounded border border-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] text-teal-700 hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:outline-none dark:border-zinc-700 dark:text-teal-400 dark:hover:bg-zinc-800"
                             >
                               {rid}
                             </button>
@@ -480,6 +453,15 @@ export function DiffLab({ runs, initialPair, onOpenRun }: DiffLabProps) {
   );
 }
 
+function StatCell({ label, value, tone }: { label: string; value: string; tone: string }) {
+  return (
+    <div className="px-4 py-2">
+      <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">{label}</div>
+      <div className={`font-mono-num text-[13.5px] font-semibold ${tone}`}>{value}</div>
+    </div>
+  );
+}
+
 function DiffTableRow({
   idx,
   row,
@@ -491,45 +473,39 @@ function DiffTableRow({
 }) {
   const rowBg =
     row.op === 'MODIFIED'
-      ? 'bg-amber-50/50 dark:bg-amber-950/20'
+      ? 'bg-amber-50/40 dark:bg-amber-950/15'
       : row.op === 'INSERT'
-        ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
+        ? 'bg-emerald-50/40 dark:bg-emerald-950/15'
         : row.op === 'DELETE'
-          ? 'bg-red-50/40 dark:bg-red-950/20'
+          ? 'bg-red-50/40 dark:bg-red-950/15'
           : '';
-  const opBadge =
+  const opCls =
     row.op === 'EQUAL'
-      ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+      ? 'text-zinc-500'
       : row.op === 'MODIFIED'
-        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200'
+        ? 'text-amber-700 dark:text-amber-400 font-semibold'
         : row.op === 'INSERT'
-          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/70 dark:text-emerald-200'
-          : 'bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200';
+          ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+          : 'text-red-600 dark:text-red-400 font-semibold';
 
   return (
-    <tr className={`${rowBg} ${isFirstDiv ? 'ring-2 ring-inset ring-amber-400/70' : ''}`}>
-      <td className="font-mono-num px-3 py-2.5 align-top text-slate-500 dark:text-slate-400">
-        #{idx}
-      </td>
-      <td className="px-3 py-2.5 align-top">
-        <span
-          className={`inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${opBadge}`}
-        >
-          {row.op}
-        </span>
+    <tr className={`${rowBg} ${isFirstDiv ? 'border-l-2 border-l-amber-500' : ''}`}>
+      <td className="font-mono-num py-2 pr-2 pl-4 align-top text-zinc-500">#{idx}</td>
+      <td className="px-2 py-2 align-top">
+        <div className={`font-mono text-[10.5px] ${opCls}`}>{row.op}</div>
         {isFirstDiv && (
-          <div className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+          <div className="mt-0.5 font-mono text-[9.5px] text-amber-600 dark:text-amber-400">
             1st diverge
           </div>
         )}
       </td>
-      <td className="px-3 py-2.5 align-top">
+      <td className="px-3 py-2 align-top">
         <StepCell side={row.left} />
       </td>
-      <td className="px-3 py-2.5 align-top">
+      <td className="px-3 py-2 align-top">
         <StepCell side={row.right} />
       </td>
-      <td className="px-3 py-2.5 align-top text-[11px] text-slate-600 dark:text-slate-300">
+      <td className="py-2 pr-4 pl-3 align-top text-[11px] text-zinc-500 dark:text-zinc-400">
         {row.detail}
       </td>
     </tr>
@@ -538,30 +514,22 @@ function DiffTableRow({
 
 function StepCell({ side }: { side: DiffStepSide | null }) {
   if (!side) {
-    return (
-      <span className="font-mono text-[11px] text-slate-500 italic dark:text-slate-400">
-        — (absent)
-      </span>
-    );
+    return <span className="font-mono text-[11px] text-zinc-400 italic">—</span>;
   }
   return (
-    <div className="space-y-1">
+    <div className="space-y-0.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-          #{side.step_index}
-        </span>
-        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-          {side.kind}
-        </span>
-        <span className="font-medium text-slate-900 dark:text-slate-100">
+        <StatusDot status={side.status} />
+        <span className="font-mono text-[10.5px] text-zinc-500">#{side.step_index}</span>
+        <span className="font-mono text-[10.5px] text-zinc-500">{side.kind}</span>
+        <span className="font-medium text-zinc-900 dark:text-zinc-100">
           {side.tool_name ?? side.name}
         </span>
-        <StatusPill status={side.status} />
       </div>
       {side.input_preview && (
         <div
           title={side.input_preview}
-          className="max-w-md truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
+          className="max-w-md truncate font-mono text-[11px] text-zinc-500"
         >
           in: {side.input_preview}
         </div>
@@ -574,7 +542,7 @@ function StepCell({ side }: { side: DiffStepSide | null }) {
               <span
                 key={`${tc.id}-${i}`}
                 title={label}
-                className="max-w-xs truncate rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                className="max-w-xs truncate rounded border border-zinc-200 px-1.5 py-0.2 font-mono text-[10px] text-teal-700 dark:border-zinc-700 dark:text-teal-400"
               >
                 {label}
               </span>
@@ -585,7 +553,7 @@ function StepCell({ side }: { side: DiffStepSide | null }) {
       {side.output_preview && (
         <div
           title={side.output_preview}
-          className="max-w-md truncate font-mono text-[11px] text-slate-700 dark:text-slate-300"
+          className="max-w-md truncate font-mono text-[11px] text-zinc-700 dark:text-zinc-300"
         >
           {side.output_preview}
         </div>
@@ -598,35 +566,10 @@ function StepCell({ side }: { side: DiffStepSide | null }) {
           err: {side.error_message}
         </div>
       )}
-      <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
-        {formatTokens(side.input_tokens)}→{formatTokens(side.output_tokens)} tok •{' '}
+      <div className="font-mono-num text-[10px] text-zinc-500">
+        {formatTokens(side.input_tokens)}→{formatTokens(side.output_tokens)} ·{' '}
         {formatDuration(side.duration_ms)}
       </div>
-    </div>
-  );
-}
-
-function DeltaStat({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: string;
-  accent: 'emerald' | 'amber' | 'red' | 'slate';
-}) {
-  const cls =
-    accent === 'emerald'
-      ? 'text-emerald-700 dark:text-emerald-400'
-      : accent === 'amber'
-        ? 'text-amber-700 dark:text-amber-400'
-        : accent === 'red'
-          ? 'text-red-700 dark:text-red-400'
-          : 'text-slate-900 dark:text-white';
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-      <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{label}</div>
-      <div className={`font-mono-num mt-0.5 text-base font-semibold ${cls}`}>{value}</div>
     </div>
   );
 }

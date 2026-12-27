@@ -1,33 +1,33 @@
 import { useRef, useState } from 'react';
-import { Download, Play, ShieldCheck, Terminal } from 'lucide-react';
+import { Download, Play, ShieldCheck } from 'lucide-react';
 import { executeQuery } from '../api';
 import type { QueryResult } from '../types';
 
 const PRESETS = [
   {
-    label: 'Top Costly Runs (SQL)',
+    label: 'Top Costly Runs',
     query:
       'SELECT run_id, name, model, status, reward, total_input_tokens, total_cached_tokens, ROUND(total_cost_usd, 4) AS cost_usd\nFROM runs\nORDER BY total_cost_usd DESC\nLIMIT 20;',
   },
   {
-    label: 'Retry Loops (WHERE TRAJECTORY)',
+    label: 'WHERE TRAJECTORY',
     query:
       "SELECT run_id, name, model, status, error_count, ROUND(total_cost_usd, 4) AS cost_usd\nFROM runs\nWHERE TRAJECTORY 'TOOL(bash, ERROR) >> TOOL(bash, ERROR) >> TOOL(bash, ERROR)';",
   },
   {
-    label: 'Cache Bust Forensics',
+    label: 'ANALYZE CACHE',
     query: "ANALYZE CACHE 'run_django_fail_02';",
   },
   {
-    label: 'Diff Pass vs Fail',
+    label: 'DIFF Runs',
     query: "DIFF TRAJECTORIES 'run_django_pass_01' VS 'run_django_fail_02';",
   },
   {
-    label: 'Top Error Clusters',
+    label: 'TOP ERRORS',
     query: "TOP ERRORS DATASET 'swe-bench-lite' LIMIT 15;",
   },
   {
-    label: 'Mine DPO Pairs',
+    label: 'MINE DPO PAIRS',
     query: "MINE DPO PAIRS DATASET 'swe-bench-lite' MIN_MARGIN 0.5;",
   },
   {
@@ -74,7 +74,6 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
 
   const exportCsv = () => {
     if (!result) return;
-    // Neutralize spreadsheet formula injection while preserving real numeric values
     const esc = (v: unknown) => {
       if (v === null || v === undefined) return '""';
       if (typeof v === 'number' && Number.isFinite(v)) return String(v);
@@ -92,22 +91,10 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
   };
 
   return (
-    <div className="space-y-4">
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-blue-600" />
-            <h1 className="text-sm font-semibold text-slate-900 dark:text-white">
-              ATQL &amp; Read-Only SQL Console
-            </h1>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-            <ShieldCheck className="h-3 w-3" /> Read-only SQLite sandbox + 5s timeout
-          </span>
-        </div>
-
-        {/* One-Click Example Templates */}
-        <div className="mb-3 flex flex-wrap gap-1.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Top Preset Bar & Sandbox Notice */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 py-2 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center gap-1">
           {PRESETS.map((p) => (
             <button
               key={p.label}
@@ -116,13 +103,20 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
                 setQuery(p.query);
                 void run(p.query);
               }}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="h-6 rounded border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-700 transition-colors hover:border-zinc-400 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-600 dark:hover:text-zinc-100"
             >
               {p.label}
             </button>
           ))}
         </div>
+        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <ShieldCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+          Read-only SQLite sandbox · 5s timeout
+        </span>
+      </div>
 
+      {/* Edge-to-Edge Code Editor */}
+      <section className="shrink-0 border-b border-zinc-200 dark:border-zinc-800">
         <textarea
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -135,24 +129,25 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
           rows={5}
           spellCheck={false}
           aria-label="ATQL or SQL query editor"
-          className="w-full rounded-lg border border-slate-200 bg-slate-950 p-3.5 font-mono text-xs leading-relaxed text-slate-100 focus:border-blue-500 focus:outline-none dark:border-slate-700"
+          className="font-mono-num block w-full resize-y bg-zinc-50 px-4 py-3 text-[12.5px] leading-relaxed text-zinc-900 focus:outline-none dark:bg-[#0d0d10] dark:text-zinc-100"
         />
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-slate-500">
-            Tip: Press{' '}
-            <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl+Enter</kbd> to
-            execute
+        <div className="flex h-9 items-center justify-between border-t border-zinc-200 bg-[var(--surface-canvas)] px-4 dark:border-zinc-800">
+          <span className="text-[11px] text-zinc-500">
+            Press{' '}
+            <kbd className="rounded border border-zinc-200 px-1 py-0.5 font-mono text-[10px] dark:border-zinc-700">
+              Ctrl+Enter
+            </kbd>{' '}
+            to execute
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {result && (
               <>
                 <button
                   type="button"
                   onClick={exportCsv}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
-                  <Download className="h-3.5 w-3.5" /> CSV
+                  <Download className="h-3 w-3" /> CSV
                 </button>
                 <button
                   type="button"
@@ -163,9 +158,9 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
                       'application/json'
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
-                  <Download className="h-3.5 w-3.5" /> JSON
+                  <Download className="h-3 w-3" /> JSON
                 </button>
               </>
             )}
@@ -173,10 +168,10 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
               type="button"
               disabled={running}
               onClick={() => void run()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+              className="inline-flex h-6 items-center gap-1 rounded bg-zinc-900 px-3 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
             >
-              <Play className="h-3.5 w-3.5" />
-              {running ? 'Running...' : 'Run Query'}
+              <Play className="h-3 w-3" />
+              {running ? 'Running...' : 'Run'}
             </button>
           </div>
         </div>
@@ -185,29 +180,26 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 p-4 font-mono text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+          className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-2.5 font-mono text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
         >
           {error}
         </div>
       )}
 
-      {result && (
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
-            <span className="font-medium text-slate-700 dark:text-slate-200">
-              {result.summary}
-            </span>
-            <div className="font-mono-num flex items-center gap-2 text-[11px] text-slate-500">
-              <span className="rounded bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-                {result.kind}
-              </span>
+      {/* Full-Bleed Results Grid */}
+      {result ? (
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex h-8 shrink-0 items-center justify-between border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 text-[11px] dark:border-zinc-800">
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">{result.summary}</span>
+            <div className="font-mono-num flex items-center gap-3 text-zinc-500">
+              <span className="font-medium text-teal-700 dark:text-teal-400">{result.kind}</span>
               {result.truncated && (
-                <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-900/70 dark:text-amber-200">
-                  Truncated at {result.row_count} rows
+                <span className="text-amber-600 dark:text-amber-400">
+                  truncated @ {result.row_count}
                 </span>
               )}
               <span>{result.row_count} rows</span>
-              <span>• {result.elapsed_ms.toFixed(2)} ms</span>
+              <span>{result.elapsed_ms.toFixed(2)} ms</span>
             </div>
           </div>
 
@@ -215,21 +207,21 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
             tabIndex={0}
             role="region"
             aria-label="Query results table"
-            className="overflow-x-auto"
+            className="min-h-0 flex-1 overflow-auto"
           >
             <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/50 text-[11px] font-semibold text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-400">
+              <thead className="sticky top-0 border-b border-zinc-200 bg-[var(--surface-subtle)] text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                <tr>
                   {result.columns.map((col, ci) => (
-                    <th key={`${col}-${ci}`} scope="col" className="px-3.5 py-2 font-mono">
+                    <th key={`${col}-${ci}`} scope="col" className="px-3.5 py-2 font-mono font-medium">
                       {col}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
                 {result.rows.map((row, ri) => (
-                  <tr key={ri} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <tr key={ri} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50">
                     {row.map((cell, ci) => {
                       const colName = result.columns[ci];
                       const isRunCol =
@@ -242,18 +234,18 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
                       return (
                         <td
                           key={ci}
-                          className="font-mono-num max-w-md truncate px-3.5 py-2 text-slate-700 dark:text-slate-200"
+                          className="font-mono-num max-w-md truncate px-3.5 py-1.5 text-zinc-800 dark:text-zinc-200"
                         >
                           {isRunCol ? (
                             <button
                               type="button"
                               onClick={() => onOpenRun(cell)}
-                              className="text-blue-600 underline decoration-blue-300 hover:text-blue-800 dark:text-blue-400"
+                              className="text-teal-700 hover:underline dark:text-teal-400"
                             >
                               {cell}
                             </button>
                           ) : cell === null || cell === undefined ? (
-                            <span className="text-slate-400">null</span>
+                            <span className="text-zinc-400">null</span>
                           ) : typeof cell === 'object' ? (
                             JSON.stringify(cell)
                           ) : (
@@ -268,6 +260,10 @@ export function AtqlConsole({ onOpenRun }: { onOpenRun: (runId: string) => void 
             </table>
           </div>
         </section>
+      ) : (
+        <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
+          Pick a preset or run any read-only SQL / ATQL query above.
+        </div>
       )}
     </div>
   );

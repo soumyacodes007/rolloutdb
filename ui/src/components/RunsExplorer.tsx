@@ -1,28 +1,22 @@
 import { useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  CheckCircle2,
-  Clock,
-  Cpu,
-  Database,
-  Flame,
   GitBranch,
   Play,
   Search,
   Sparkles,
   Wrench,
   X,
-  XCircle,
 } from 'lucide-react';
-import { formatBytes, formatCost, formatDuration, formatTokens, runHybridSearch } from '../api';
+import { formatCost, formatDuration, formatTokens, runHybridSearch } from '../api';
 import type { HybridSearchHit, RunSummary, SeqMatchResult, StatsResponse } from '../types';
 
 interface RunsExplorerProps {
   stats: StatsResponse | null;
   runs: RunSummary[];
+  selectedRunId: string | null;
   knownProjects: string[];
   knownModels: string[];
   loading: boolean;
@@ -49,16 +43,17 @@ type SortKey = 'created_at' | 'total_duration_ms' | 'total_cost_usd' | 'step_cou
 
 const SEQ_PRESETS = [
   {
-    label: '3x Bash Error Loop',
+    label: '3× bash ERROR',
     pattern: 'TOOL(bash, ERROR) >> TOOL(bash, ERROR) >> TOOL(bash, ERROR)',
   },
-  { label: 'LLM -> Pytest', pattern: 'LLM -> TOOL(pytest)' },
-  { label: 'Edit -> Pytest Pass', pattern: 'TOOL(edit_file) >> TOOL(pytest, OK)' },
+  { label: 'LLM → pytest', pattern: 'LLM -> TOOL(pytest)' },
+  { label: 'edit → pytest OK', pattern: 'TOOL(edit_file) >> TOOL(pytest, OK)' },
 ];
 
 export function RunsExplorer({
   stats,
   runs,
+  selectedRunId,
   knownProjects,
   knownModels,
   loading,
@@ -162,61 +157,52 @@ export function RunsExplorer({
   const ca = stats?.cache;
 
   return (
-    <div className="space-y-5">
-      {/* KPI Header Strip */}
-      <section aria-label="Fleet Key Metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-        <KpiCard
-          label="Total Runs"
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Compact Edge-to-Edge Telemetry Strip (No Floating Cards) */}
+      <section
+        aria-label="Fleet Key Metrics"
+        className="grid shrink-0 grid-cols-3 divide-x divide-y divide-zinc-200 border-b border-zinc-200 bg-[var(--surface-subtle)] lg:grid-cols-6 lg:divide-y-0 dark:divide-zinc-800 dark:border-zinc-800"
+      >
+        <MetricCell
+          label="Runs"
           value={st ? String(st.total_runs) : '—'}
           sub={st ? `${st.total_steps} spans` : ''}
-          icon={<Cpu className="h-4 w-4 text-blue-600 dark:text-blue-400" />}
         />
-        <KpiCard
+        <MetricCell
           label="Pass Rate"
           value={st ? `${(st.pass_rate * 100).toFixed(1)}%` : '—'}
-          sub={st ? `${st.error_run_count} error runs` : ''}
-          accent={st && st.pass_rate >= 0.6 ? 'emerald' : 'red'}
-          icon={<CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}
+          sub={st ? `${st.error_run_count} errors` : ''}
+          tone={st && st.pass_rate >= 0.6 ? 'ok' : 'err'}
         />
-        <KpiCard
-          label="P50 / P95 Latency"
+        <MetricCell
+          label="Latency P50"
           value={st ? formatDuration(st.p50_duration_ms) : '—'}
           sub={st ? `P95 ${formatDuration(st.p95_duration_ms)}` : ''}
-          icon={<Clock className="h-4 w-4 text-slate-500 dark:text-slate-400" />}
         />
-        <KpiCard
+        <MetricCell
           label="Total Cost"
           value={st ? formatCost(st.total_cost_usd) : '—'}
           sub={st ? `${formatTokens(st.total_input_tokens + st.total_output_tokens)} tok` : ''}
-          icon={<Database className="h-4 w-4 text-slate-500 dark:text-slate-400" />}
         />
-        <KpiCard
+        <MetricCell
           label="Merkle Dedup"
           value={st ? `${st.dedup_ratio.toFixed(1)}×` : '—'}
-          sub={
-            st
-              ? `${st.total_compression_ratio.toFixed(1)}× w/ zstd (${formatBytes(st.compressed_block_bytes)})`
-              : ''
-          }
-          accent="blue"
-          icon={<GitBranch className="h-4 w-4 text-blue-600 dark:text-blue-400" />}
+          sub={st ? `${st.total_compression_ratio.toFixed(1)}× zstd` : ''}
+          tone="teal"
         />
-        <KpiCard
+        <MetricCell
           label="Cache Waste"
           value={ca ? formatCost(ca.total_wasted_cost_usd) : '—'}
-          sub={
-            ca ? `${ca.total_busts} busts • ${(ca.overall_cache_hit_rate * 100).toFixed(0)}% hit` : ''
-          }
-          accent={ca && ca.total_busts > 0 ? 'amber' : 'emerald'}
-          icon={<Flame className="h-4 w-4 text-amber-600 dark:text-amber-400" />}
+          sub={ca ? `${ca.total_busts} busts · ${(ca.overall_cache_hit_rate * 100).toFixed(0)}% hit` : ''}
+          tone={ca && ca.total_busts > 0 ? 'warn' : 'ok'}
         />
       </section>
 
-      {/* Filter + SEQ_MATCH Control Bar */}
-      <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Search Mode Toggle (Filter vs Hybrid RRF) */}
-          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+      {/* Integrated Flat Filter & Search Toolbar */}
+      <section className="shrink-0 border-b border-zinc-200 bg-[var(--surface-canvas)] px-4 py-2 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Segmented Mode: Filter vs Hybrid RRF */}
+          <div className="inline-flex h-7 items-center rounded-md border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900">
             <button
               type="button"
               aria-pressed={!hybridMode}
@@ -227,10 +213,10 @@ export function RunsExplorer({
                 setHybridError(null);
                 setHybridLoading(false);
               }}
-              className={`rounded-md px-2 py-1 text-xs font-medium transition ${
+              className={`h-6 rounded px-2 text-[11.5px] font-medium transition-colors ${
                 !hybridMode
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                  ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
               Filter
@@ -239,27 +225,26 @@ export function RunsExplorer({
               type="button"
               aria-pressed={hybridMode}
               onClick={() => setHybridMode(true)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
+              className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[11.5px] font-medium transition-colors ${
                 hybridMode
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
               <Sparkles className="h-3 w-3" /> Hybrid RRF
             </button>
           </div>
 
-          {/* Full-text filter OR Hybrid BM25+Vector RRF Search */}
           {!hybridMode ? (
             <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search runs, task IDs, tool outputs, errors..."
+                placeholder="Filter runs, task IDs, tool outputs, errors..."
                 aria-label="Search traces"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-7 w-full rounded-md border border-zinc-200 bg-transparent pr-2.5 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-600"
               />
             </div>
           ) : (
@@ -268,23 +253,23 @@ export function RunsExplorer({
                 e.preventDefault();
                 void triggerHybridSearch(hybridQuery);
               }}
-              className="flex min-w-[240px] flex-1 items-center gap-2"
+              className="flex min-w-[240px] flex-1 items-center gap-1.5"
             >
               <div className="relative flex-1">
-                <Sparkles className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-blue-500" />
+                <Sparkles className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-teal-600 dark:text-teal-400" />
                 <input
                   type="search"
                   value={hybridQuery}
                   onChange={(e) => setHybridQuery(e.target.value)}
-                  placeholder="Semantic + BM25 RRF search (e.g. 'network timeout retry', 'auth token expired')..."
+                  placeholder="Semantic + BM25 RRF query (e.g. 'network timeout retry')..."
                   aria-label="Hybrid RRF semantic search"
-                  className="w-full rounded-lg border border-blue-300 bg-blue-50/30 py-1.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-blue-800 dark:bg-blue-950/30 dark:text-slate-100"
+                  className="h-7 w-full rounded-md border border-teal-500/50 bg-transparent pr-2.5 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-teal-600 focus:outline-none dark:border-teal-500/40 dark:text-zinc-100"
                 />
               </div>
               <button
                 type="submit"
                 disabled={hybridLoading}
-                className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                className="h-7 rounded-md bg-zinc-900 px-2.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
               >
                 {hybridLoading ? 'Searching...' : 'Search'}
               </button>
@@ -297,7 +282,7 @@ export function RunsExplorer({
                       setHybridQuery(ex);
                       void triggerHybridSearch(ex);
                     }}
-                    className="hidden rounded-md border border-blue-200 bg-blue-50/50 px-2 py-1 text-[11px] text-blue-700 hover:bg-blue-100 xl:inline-block dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                    className="hidden h-7 rounded-md border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 xl:inline-flex xl:items-center dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-900"
                   >
                     {ex}
                   </button>
@@ -306,12 +291,11 @@ export function RunsExplorer({
             </form>
           )}
 
-          {/* Project dropdown */}
           <select
             aria-label="Filter by project"
             value={projectFilter}
             onChange={(e) => onProjectChange(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="h-7 rounded-md border border-zinc-200 bg-transparent px-2 text-xs text-zinc-700 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
           >
             <option value="ALL">All Projects</option>
             {projects.map((p) => (
@@ -321,18 +305,17 @@ export function RunsExplorer({
             ))}
           </select>
 
-          {/* Status pills */}
-          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+          <div className="inline-flex h-7 items-center rounded-md border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900">
             {(['ALL', 'OK', 'ERROR', 'RUNNING'] as const).map((s) => (
               <button
                 key={s}
                 type="button"
                 aria-pressed={statusFilter === s}
                 onClick={() => onStatusChange(s)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                className={`h-6 rounded px-2 text-[11px] font-medium transition-colors ${
                   statusFilter === s
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
+                    : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
                 }`}
               >
                 {s}
@@ -340,12 +323,11 @@ export function RunsExplorer({
             ))}
           </div>
 
-          {/* Model dropdown */}
           <select
             aria-label="Filter by model"
             value={modelFilter}
             onChange={(e) => onModelChange(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="h-7 rounded-md border border-zinc-200 bg-transparent px-2 text-xs text-zinc-700 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
           >
             <option value="ALL">All Models</option>
             {models.map((m) => (
@@ -355,55 +337,54 @@ export function RunsExplorer({
             ))}
           </select>
 
-          {/* Tool name filter */}
-          <div className="relative w-40">
-            <Wrench className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <div className="relative w-32">
+            <Wrench className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-zinc-400" />
             <input
               type="search"
               value={toolFilter}
               onChange={(e) => onToolChange(e.target.value)}
-              placeholder="Tool filter..."
+              placeholder="Tool..."
               aria-label="Filter by tool name"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-2 pl-8 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="h-7 w-full rounded-md border border-zinc-200 bg-transparent pr-2 pl-6 font-mono text-[11.5px] text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:text-zinc-100"
             />
           </div>
         </div>
 
-        {/* Structural SEQ_MATCH Pattern Bar */}
+        {/* Structural SEQ_MATCH Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (seqPattern.trim()) onRunSeqMatch(seqPattern.trim());
           }}
-          className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800"
+          className="mt-2 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-2 dark:border-zinc-800/80"
         >
-          <span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+          <span className="font-mono text-[10.5px] font-semibold tracking-wide text-teal-700 dark:text-teal-400">
             SEQ_MATCH
           </span>
           <input
             type="text"
             value={seqPattern}
             onChange={(e) => onSeqPatternChange(e.target.value)}
-            placeholder="e.g. TOOL(bash, ERROR) >> TOOL(bash, ERROR) >> TOOL(bash, ERROR)"
+            placeholder="TOOL(bash, ERROR) >> TOOL(bash, ERROR) >> TOOL(bash, ERROR)"
             aria-label="Structural trajectory sequence pattern"
-            className="min-w-[260px] flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="h-6 min-w-[240px] flex-1 rounded border border-zinc-200 bg-zinc-50 px-2 font-mono text-[11.5px] text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-100 dark:focus:bg-zinc-950"
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700"
+            className="inline-flex h-6 items-center gap-1 rounded bg-zinc-900 px-2.5 text-[11px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
           >
-            <Play className="h-3 w-3" /> Match
+            <Play className="h-2.5 w-2.5" /> Match
           </button>
           {seqMatches && (
             <button
               type="button"
               onClick={onClearSeqMatch}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex h-6 items-center gap-1 rounded border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
             >
-              <X className="h-3 w-3" /> Clear ({displayedRuns.length}/{seqMatches.length} shown)
+              <X className="h-3 w-3" /> {displayedRuns.length}/{seqMatches.length}
             </button>
           )}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
             {SEQ_PRESETS.map((p) => (
               <button
                 key={p.label}
@@ -412,83 +393,76 @@ export function RunsExplorer({
                   onSeqPatternChange(p.pattern);
                   onRunSeqMatch(p.pattern);
                 }}
-                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                className="h-6 rounded border border-zinc-200 px-2 font-mono text-[10.5px] text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
               >
                 {p.label}
               </button>
             ))}
           </div>
         </form>
+
         {seqError && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">
+          <p className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">
             {seqError}
           </p>
         )}
         {hybridError && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">
+          <p className="mt-1.5 text-xs text-red-600 dark:text-red-400" role="alert">
             Hybrid search failed: {hybridError}
           </p>
         )}
       </section>
 
-      {/* Hybrid RRF Search Results Panel */}
+      {/* Hybrid RRF Search Strip (Collapsible Drawer-Style Section) */}
       {hybridMode && hybridHits !== null && (
-        <section className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-xs dark:border-blue-900/70 dark:bg-slate-900">
-          <div className="flex items-center justify-between border-b border-blue-100 bg-blue-50/60 px-4 py-2.5 dark:border-blue-900/60 dark:bg-blue-950/30">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
-              <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+        <section className="max-h-60 shrink-0 overflow-y-auto border-b border-zinc-200 bg-[var(--surface-subtle)] dark:border-zinc-800">
+          <div className="sticky top-0 flex items-center justify-between border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 py-1.5 dark:border-zinc-800">
+            <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-800 dark:text-zinc-200">
+              <Sparkles className="h-3 w-3 text-teal-600 dark:text-teal-400" />
               Hybrid BM25 + Vector RRF Results ({hybridHits.length} steps matched)
             </span>
             <button
               type="button"
               onClick={() => setHybridHits(null)}
-              className="text-xs text-blue-700 hover:underline dark:text-blue-300"
+              className="text-[11px] text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
               Dismiss
             </button>
           </div>
           {hybridHits.length === 0 ? (
-            <div className="p-5 text-center text-xs text-slate-500">
+            <div className="px-4 py-4 text-center text-xs text-zinc-500">
               No steps matched your hybrid query.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
               {hybridHits.map((hit) => (
                 <button
                   key={hit.span_id}
                   type="button"
                   onClick={() => onSelectRun(hit.run_id)}
-                  className="flex w-full items-start justify-between gap-4 px-4 py-2.5 text-left transition hover:bg-blue-50/50 dark:hover:bg-slate-800/60"
+                  className="flex w-full items-center justify-between gap-4 px-4 py-2 text-left transition-colors hover:bg-zinc-100/80 dark:hover:bg-zinc-800/50"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
                         {hit.run_name}
                       </span>
-                      <span className="font-mono text-[10px] text-slate-400">
-                        step #{hit.step_index} • {hit.tool_name ?? hit.name}
+                      <span className="font-mono text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                        #{hit.step_index} · {hit.tool_name ?? hit.name}
                       </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                          hit.matched_by === 'hybrid'
-                            ? 'bg-violet-100 text-violet-800 dark:bg-violet-900/60 dark:text-violet-200'
-                            : hit.matched_by === 'vector'
-                              ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200'
-                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                        }`}
-                      >
+                      <span className="rounded border border-zinc-200 px-1.5 py-0.2 font-mono text-[10px] text-teal-700 uppercase dark:border-zinc-700 dark:text-teal-400">
                         {hit.matched_by}
                       </span>
                     </div>
-                    <div className="truncate font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                       {hit.snippet}
                     </div>
                   </div>
-                  <div className="font-mono-num shrink-0 text-right text-[11px] text-slate-500 dark:text-slate-400">
-                    <div className="font-semibold text-blue-600 dark:text-blue-400">
+                  <div className="font-mono-num shrink-0 text-right text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
                       RRF {hit.rrf_score.toFixed(4)}
-                    </div>
-                    <div>cos {hit.vector_score.toFixed(3)}</div>
+                    </span>
+                    <span className="ml-2">cos {hit.vector_score.toFixed(3)}</span>
                   </div>
                 </button>
               ))}
@@ -497,238 +471,234 @@ export function RunsExplorer({
         </section>
       )}
 
-      {/* Runs Table */}
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div
-          tabIndex={0}
-          role="region"
-          aria-label="Agent trajectories table"
-          className="overflow-x-auto"
-        >
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wide text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                <th scope="col" className="px-4 py-2.5">
-                  Trace / Run
-                </th>
-                <th scope="col" className="px-3 py-2.5">
-                  Task / Dataset
-                </th>
-                <th scope="col" className="px-3 py-2.5">
-                  Model
-                </th>
-                <th scope="col" className="px-3 py-2.5">
-                  Status
-                </th>
-                <th scope="col" aria-sort={ariaSort('reward')} className="px-3 py-2.5">
-                  <SortButton
-                    label="Reward"
-                    active={sortKey === 'reward'}
-                    asc={sortAsc}
-                    onClick={() => toggleSort('reward')}
-                  />
-                </th>
-                <th scope="col" aria-sort={ariaSort('step_count')} className="px-3 py-2.5">
-                  <SortButton
-                    label="Steps"
-                    active={sortKey === 'step_count'}
-                    asc={sortAsc}
-                    onClick={() => toggleSort('step_count')}
-                  />
-                </th>
-                <th scope="col" className="px-3 py-2.5">
-                  Tokens (Cache %)
-                </th>
-                <th
-                  scope="col"
-                  aria-sort={ariaSort('total_cost_usd')}
-                  className="px-3 py-2.5 text-right"
-                >
-                  <SortButton
-                    label="Cost"
-                    active={sortKey === 'total_cost_usd'}
-                    asc={sortAsc}
-                    onClick={() => toggleSort('total_cost_usd')}
-                  />
-                </th>
-                <th
-                  scope="col"
-                  aria-sort={ariaSort('total_duration_ms')}
-                  className="px-4 py-2.5 text-right"
-                >
-                  <SortButton
-                    label="Latency"
-                    active={sortKey === 'total_duration_ms'}
-                    asc={sortAsc}
-                    onClick={() => toggleSort('total_duration_ms')}
-                  />
-                </th>
+      {/* Full-Bleed Dense LangSmith Runs Table */}
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Agent trajectories table"
+        className="min-h-0 flex-1 overflow-auto"
+      >
+        <table className="w-full border-collapse text-left text-[12.5px]">
+          <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-[var(--surface-subtle)] text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+            <tr>
+              <th scope="col" className="py-2 pr-3 pl-4 font-medium">
+                Name
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Dataset / Task
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Model
+              </th>
+              <th scope="col" aria-sort={ariaSort('reward')} className="px-3 py-2 font-medium">
+                <SortButton
+                  label="Reward"
+                  active={sortKey === 'reward'}
+                  asc={sortAsc}
+                  onClick={() => toggleSort('reward')}
+                />
+              </th>
+              <th scope="col" aria-sort={ariaSort('step_count')} className="px-3 py-2 font-medium">
+                <SortButton
+                  label="Spans"
+                  active={sortKey === 'step_count'}
+                  asc={sortAsc}
+                  onClick={() => toggleSort('step_count')}
+                />
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Tokens (Cache)
+              </th>
+              <th
+                scope="col"
+                aria-sort={ariaSort('total_cost_usd')}
+                className="px-3 py-2 text-right font-medium"
+              >
+                <SortButton
+                  label="Cost"
+                  active={sortKey === 'total_cost_usd'}
+                  asc={sortAsc}
+                  onClick={() => toggleSort('total_cost_usd')}
+                />
+              </th>
+              <th
+                scope="col"
+                aria-sort={ariaSort('total_duration_ms')}
+                className="py-2 pr-4 pl-3 text-right font-medium"
+              >
+                <SortButton
+                  label="Latency"
+                  active={sortKey === 'total_duration_ms'}
+                  asc={sortAsc}
+                  onClick={() => toggleSort('total_duration_ms')}
+                />
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+            {loading && displayedRuns.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="px-4 py-12 text-center text-xs text-zinc-500">
+                  Loading trajectories...
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {loading && displayedRuns.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">
-                    Loading trajectories...
-                  </td>
-                </tr>
-              ) : displayedRuns.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">
-                    No trajectories match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                displayedRuns.map((run) => {
-                  const cachePct =
-                    run.total_input_tokens > 0
-                      ? Math.round((run.total_cached_tokens / run.total_input_tokens) * 100)
-                      : 0;
-                  const seqHit = seqMatchedMap?.get(run.run_id);
-                  return (
-                    <tr
-                      key={run.run_id}
-                      onClick={() => onSelectRun(run.run_id)}
-                      className="cursor-pointer transition hover:bg-blue-50/50 dark:hover:bg-slate-800/60"
+            ) : displayedRuns.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="px-4 py-12 text-center text-xs text-zinc-500">
+                  No trajectories match the current filters.
+                </td>
+              </tr>
+            ) : (
+              displayedRuns.map((run) => {
+                const cachePct =
+                  run.total_input_tokens > 0
+                    ? Math.round((run.total_cached_tokens / run.total_input_tokens) * 100)
+                    : 0;
+                const seqHit = seqMatchedMap?.get(run.run_id);
+                const isSelected = selectedRunId === run.run_id;
+                return (
+                  <tr
+                    key={run.run_id}
+                    onClick={() => onSelectRun(run.run_id)}
+                    className={`cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-teal-50/60 dark:bg-teal-950/25'
+                        : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/60'
+                    }`}
+                  >
+                    <td
+                      className={`py-2 pr-3 pl-4 ${
+                        isSelected ? 'border-l-2 border-l-teal-600 dark:border-l-teal-400' : ''
+                      }`}
                     >
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectRun(run.run_id);
-                            }}
-                            className="rounded text-left font-medium text-slate-900 hover:text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none dark:text-slate-100 dark:hover:text-blue-400"
-                          >
-                            {run.name}
-                          </button>
-                          {run.parent_run_id && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 font-mono text-[10px] font-medium text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
-                              <GitBranch className="h-2.5 w-2.5" />
-                              fork@{run.fork_step ?? 0}
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-mono-num mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          {run.run_id}
-                        </div>
-                        {seqHit && (
-                          <div className="mt-1 font-mono text-[11px] text-blue-600 dark:text-blue-400">
-                            Matched: {seqHit.matched_summary}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs">
-                        <div className="font-medium text-slate-700 dark:text-slate-200">
-                          {run.task_id ?? '—'}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {run.dataset ?? run.project}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          {run.model ?? '—'}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <StatusPill status={run.status} />
-                      </td>
-                      <td className="font-mono-num px-3 py-2.5 text-xs">
-                        {run.reward !== null ? (
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 font-semibold ${
-                              run.reward >= 0.5
-                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                            }`}
-                          >
-                            {run.reward.toFixed(2)}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td className="font-mono-num px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300">
-                        <span>{run.step_count}</span>
-                        {run.error_count > 0 && (
-                          <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-950/60 dark:text-red-300">
-                            <AlertTriangle className="h-2.5 w-2.5" />
-                            {run.error_count}
-                          </span>
-                        )}
-                      </td>
-                      <td className="font-mono-num px-3 py-2.5 text-xs">
-                        <div className="text-slate-700 dark:text-slate-200">
-                          {formatTokens(run.total_input_tokens)} /{' '}
-                          {formatTokens(run.total_output_tokens)}
-                        </div>
-                        <div
-                          className={`text-[11px] ${
-                            cachePct >= 50
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : run.total_input_tokens > 0
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : 'text-slate-400'
-                          }`}
+                      <div className="flex items-center gap-2">
+                        <StatusDot status={run.status} />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectRun(run.run_id);
+                          }}
+                          className="truncate rounded text-left font-medium text-zinc-900 hover:underline focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:outline-none dark:text-zinc-100"
                         >
-                          {cachePct}% cached
-                        </div>
-                      </td>
-                      <td className="font-mono-num px-3 py-2.5 text-right text-xs text-slate-700 dark:text-slate-200">
-                        {formatCost(run.total_cost_usd)}
-                      </td>
-                      <td className="font-mono-num px-4 py-2.5 text-right text-xs text-slate-600 dark:text-slate-300">
-                        {formatDuration(run.total_duration_ms)}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                          {run.name}
+                        </button>
+                        {run.parent_run_id && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-zinc-200 px-1.5 py-0.2 font-mono text-[10px] text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+                            <GitBranch className="h-2.5 w-2.5" />@{run.fork_step ?? 0}
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono-num mt-0.5 pl-3.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {run.run_id}
+                        {seqHit && (
+                          <span className="ml-2 text-teal-700 dark:text-teal-400">
+                            · {seqHit.matched_summary}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      <div className="text-zinc-800 dark:text-zinc-200">{run.task_id ?? '—'}</div>
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {run.dataset ?? run.project}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-300">
+                        {run.model ?? '—'}
+                      </span>
+                    </td>
+                    <td className="font-mono-num px-3 py-2 text-xs">
+                      {run.reward !== null ? (
+                        <span
+                          className={
+                            run.reward >= 0.5
+                              ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                              : 'font-medium text-red-600 dark:text-red-400'
+                          }
+                        >
+                          {run.reward.toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">—</span>
+                      )}
+                    </td>
+                    <td className="font-mono-num px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">
+                      <span>{run.step_count}</span>
+                      {run.error_count > 0 && (
+                        <span className="ml-1.5 text-[11px] text-red-600 dark:text-red-400">
+                          ({run.error_count} err)
+                        </span>
+                      )}
+                    </td>
+                    <td className="font-mono-num px-3 py-2 text-xs">
+                      <span className="text-zinc-700 dark:text-zinc-200">
+                        {formatTokens(run.total_input_tokens)}→{formatTokens(run.total_output_tokens)}
+                      </span>
+                      <span
+                        className={`ml-1.5 text-[11px] ${
+                          cachePct >= 50
+                            ? 'text-teal-700 dark:text-teal-400'
+                            : run.total_input_tokens > 0
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-zinc-400'
+                        }`}
+                      >
+                        {cachePct}%
+                      </span>
+                    </td>
+                    <td className="font-mono-num px-3 py-2 text-right text-xs text-zinc-700 dark:text-zinc-200">
+                      {formatCost(run.total_cost_usd)}
+                    </td>
+                    <td className="font-mono-num py-2 pr-4 pl-3 text-right text-xs text-zinc-600 dark:text-zinc-300">
+                      {formatDuration(run.total_duration_ms)}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
-function KpiCard({
+function MetricCell({
   label,
   value,
   sub,
-  icon,
-  accent,
+  tone,
 }: {
   label: string;
   value: string;
   sub: string;
-  icon: React.ReactNode;
-  accent?: 'blue' | 'emerald' | 'amber' | 'red';
+  tone?: 'ok' | 'err' | 'warn' | 'teal';
 }) {
-  const accentCls =
-    accent === 'emerald'
+  const valCls =
+    tone === 'ok'
       ? 'text-emerald-700 dark:text-emerald-400'
-      : accent === 'amber'
-        ? 'text-amber-700 dark:text-amber-400'
-        : accent === 'red'
-          ? 'text-red-700 dark:text-red-400'
-          : accent === 'blue'
-            ? 'text-blue-700 dark:text-blue-400'
-            : 'text-slate-900 dark:text-white';
+      : tone === 'err'
+        ? 'text-red-600 dark:text-red-400'
+        : tone === 'warn'
+          ? 'text-amber-600 dark:text-amber-400'
+          : tone === 'teal'
+            ? 'text-teal-700 dark:text-teal-400'
+            : 'text-zinc-900 dark:text-zinc-100';
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-        <span>{label}</span>
-        {icon}
+    <div className="min-w-0 px-3.5 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[10.5px] font-medium whitespace-nowrap text-zinc-500 dark:text-zinc-400">
+          {label}
+        </span>
+        <span className="font-mono-num truncate text-[10px] whitespace-nowrap text-zinc-500 dark:text-zinc-400">
+          {sub}
+        </span>
       </div>
-      <div className={`font-mono-num mt-1 text-xl font-semibold tracking-tight ${accentCls}`}>
+      <div className={`font-mono-num mt-0.5 text-[14px] font-semibold tracking-tight ${valCls}`}>
         {value}
-      </div>
-      <div className="font-mono-num mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-        {sub}
       </div>
     </div>
   );
@@ -749,39 +719,48 @@ function SortButton({
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+      className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
     >
       {label}
       {active ? (
         asc ? (
-          <ArrowUp className="h-3 w-3 text-blue-600" />
+          <ArrowUp className="h-3 w-3 text-teal-600 dark:text-teal-400" />
         ) : (
-          <ArrowDown className="h-3 w-3 text-blue-600" />
+          <ArrowDown className="h-3 w-3 text-teal-600 dark:text-teal-400" />
         )
       ) : (
-        <ArrowUpDown className="h-3 w-3" />
+        <ArrowUpDown className="h-3 w-3 opacity-50" />
       )}
     </button>
   );
 }
 
-export function StatusPill({ status }: { status: string }) {
-  if (status === 'OK') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-        <CheckCircle2 className="h-3 w-3" /> OK
-      </span>
-    );
-  }
-  if (status === 'ERROR') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300">
-        <XCircle className="h-3 w-3" /> ERROR
-      </span>
-    );
-  }
+export function StatusDot({ status }: { status: string }) {
+  const cls =
+    status === 'OK'
+      ? 'bg-emerald-500'
+      : status === 'ERROR'
+        ? 'bg-red-500'
+        : 'bg-teal-500 animate-pulse';
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+    <span
+      title={status}
+      aria-label={`Status ${status}`}
+      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${cls}`}
+    />
+  );
+}
+
+export function StatusPill({ status }: { status: string }) {
+  const cls =
+    status === 'OK'
+      ? 'text-emerald-700 dark:text-emerald-400'
+      : status === 'ERROR'
+        ? 'text-red-600 dark:text-red-400'
+        : 'text-teal-700 dark:text-teal-400';
+  return (
+    <span className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-medium ${cls}`}>
+      <StatusDot status={status} />
       {status}
     </span>
   );

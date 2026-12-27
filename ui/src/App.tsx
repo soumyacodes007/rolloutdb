@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  Database,
   Download,
   Flame,
   GitCompare,
   Moon,
-  Radio,
   RefreshCw,
   Sun,
   Terminal,
@@ -35,12 +33,12 @@ export default function App() {
   const [dark, setDark] = useState<boolean>(readStoredTheme);
   const [view, setView] = useState<ViewMode>('traces');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [drawerFullscreen, setDrawerFullscreen] = useState(false);
   const [detailTab, setDetailTab] = useState<'messages' | 'cache'>('messages');
   const [comparePair, setComparePair] = useState<[string, string] | null>(null);
 
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  // Unfiltered fleet catalog for DiffLab, ExportStudio, and Compare Run so Traces filters never hide sibling runs/datasets
   const [catalogRuns, setCatalogRuns] = useState<RunSummary[]>([]);
   const [knownModels, setKnownModels] = useState<string[]>([]);
   const [knownProjects, setKnownProjects] = useState<string[]>([]);
@@ -68,7 +66,7 @@ export default function App() {
     try {
       localStorage.setItem('rolloutdb-theme', dark ? 'dark' : 'light');
     } catch {
-      // ignore storage errors in sandboxed contexts
+      // ignore storage errors
     }
   }, [dark]);
 
@@ -129,11 +127,10 @@ export default function App() {
   useEffect(() => {
     const timer = setTimeout(() => {
       void refresh();
-    }, 120);
+    }, 100);
     return () => clearTimeout(timer);
   }, [refresh]);
 
-  // Persistent SSE connection mounted once with coalesced 250ms burst-safe refresh
   useEffect(() => {
     const es = new EventSource('/api/v1/stream');
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -166,6 +163,39 @@ export default function App() {
     };
   }, []);
 
+  // Keyboard navigation in LangSmith Trace Drawer: Esc closes, ArrowUp/ArrowDown steps runs
+  useEffect(() => {
+    if (!selectedRunId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inInput) return;
+      // Don't intercept if a modal <dialog> is currently open
+      if (document.querySelector('dialog[open]')) return;
+
+      if (e.key === 'Escape') {
+        setSelectedRunId(null);
+        setDrawerFullscreen(false);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const pool = view === 'traces' ? runs : catalogRuns;
+        const idx = pool.findIndex((r) => r.run_id === selectedRunId);
+        if (idx === -1) return;
+        const nextIdx = e.key === 'ArrowDown' ? idx + 1 : idx - 1;
+        if (nextIdx >= 0 && nextIdx < pool.length) {
+          e.preventDefault();
+          setSelectedRunId(pool[nextIdx].run_id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedRunId, runs, catalogRuns, view]);
+
   const handleSeqMatch = async (pattern: string) => {
     const reqId = ++seqMatchReqRef.current;
     setSeqError(null);
@@ -181,7 +211,6 @@ export default function App() {
 
   const openRunDetail = (id: string, tab: 'messages' | 'cache' = 'messages') => {
     setDetailTab(tab);
-    setView('traces');
     setSelectedRunId(id);
   };
 
@@ -204,37 +233,56 @@ export default function App() {
       setComparePair([runId, '']);
     }
     setSelectedRunId(null);
+    setDrawerFullscreen(false);
     setView('diff');
   };
 
   const navItems: Array<{ id: ViewMode; label: string; icon: typeof Activity }> = [
-    { id: 'traces', label: 'Traces & Runs', icon: Activity },
-    { id: 'diff', label: 'Diff & Errors', icon: GitCompare },
-    { id: 'analytics', label: 'Cache & Redaction', icon: Flame },
-    { id: 'export', label: 'RLVR Export Studio', icon: Download },
-    { id: 'atql', label: 'ATQL SQL Console', icon: Terminal },
+    { id: 'traces', label: 'Tracing Projects', icon: Activity },
+    { id: 'diff', label: 'Compare & Errors', icon: GitCompare },
+    { id: 'analytics', label: 'Cache & Audit', icon: Flame },
+    { id: 'export', label: 'Datasets & RLVR', icon: Download },
+    { id: 'atql', label: 'SQL / ATQL', icon: Terminal },
   ];
 
+  const activePool = view === 'traces' ? runs : catalogRuns;
+  const activeRunIdx = selectedRunId
+    ? activePool.findIndex((r) => r.run_id === selectedRunId)
+    : -1;
+
+  const viewTitle: Record<ViewMode, string> = {
+    traces: projectFilter === 'ALL' ? 'All Projects' : projectFilter,
+    diff: 'Compare & Failure Clusters',
+    analytics: 'KV Cache & Redaction Audit',
+    export: 'RLVR Datasets & Exports',
+    atql: 'ATQL Query Workbench',
+  };
+
   return (
-    <div className="flex min-h-screen bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
-      {/* Left Navigation Sidebar */}
-      <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3.5 dark:border-slate-800">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs">
-            <Database className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
+    <div className="flex h-screen overflow-hidden bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
+      {/* Slim LangSmith Left Navigation Rail */}
+      <aside className="flex h-full w-[212px] shrink-0 flex-col border-r border-zinc-200 bg-[var(--surface-subtle)] dark:border-zinc-800">
+        {/* Brand Header */}
+        <div className="flex h-11 items-center justify-between border-b border-zinc-200 px-3.5 dark:border-zinc-800">
+          <div className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded bg-zinc-900 font-mono text-[11px] font-bold text-white dark:bg-zinc-100 dark:text-zinc-950">
+              R
+            </span>
+            <span className="text-[13px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               RolloutDB
-            </div>
-            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-              Studio v2.0
-            </div>
+            </span>
           </div>
+          <span className="font-mono-num rounded border border-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+            v2.0
+          </span>
         </div>
 
-        <nav aria-label="Primary navigation" className="flex-1 space-y-1 p-2.5">
-          {navItems.map((item) => {
+        {/* Navigation Section */}
+        <nav aria-label="Primary navigation" className="flex-1 space-y-0.5 px-2 py-2.5">
+          <div className="px-2 pb-1 text-[10px] font-medium tracking-wider text-zinc-500 uppercase dark:text-zinc-500">
+            Observability
+          </div>
+          {navItems.slice(0, 3).map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
             return (
@@ -245,66 +293,102 @@ export default function App() {
                 onClick={() => {
                   setView(item.id);
                   setSelectedRunId(null);
+                  setDrawerFullscreen(false);
                 }}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px] font-medium transition-colors ${
                   active
-                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                    ? 'bg-zinc-200/75 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50'
+                    : 'text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/50 dark:hover:text-zinc-100'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                {item.label}
+                <Icon
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    active ? 'text-teal-600 dark:text-teal-400' : 'text-zinc-500 dark:text-zinc-400'
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="px-2 pt-3.5 pb-1 text-[10px] font-medium tracking-wider text-zinc-500 uppercase dark:text-zinc-500">
+            Post-Training &amp; Query
+          </div>
+          {navItems.slice(3).map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => {
+                  setView(item.id);
+                  setSelectedRunId(null);
+                  setDrawerFullscreen(false);
+                }}
+                className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px] font-medium transition-colors ${
+                  active
+                    ? 'bg-zinc-200/75 text-zinc-950 dark:bg-zinc-800/90 dark:text-zinc-50'
+                    : 'text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/50 dark:hover:text-zinc-100'
+                }`}
+              >
+                <Icon
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    active ? 'text-teal-600 dark:text-teal-400' : 'text-zinc-500 dark:text-zinc-400'
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* Bottom Merkle Storage Telemetry & Theme Switch */}
-        <div className="space-y-2.5 border-t border-slate-200 p-3 dark:border-slate-800">
+        {/* Bottom Storage & Live Connection Footer */}
+        <div className="border-t border-zinc-200 px-3 py-2.5 text-[11px] dark:border-zinc-800">
           {stats && (
-            <div className="rounded-lg bg-slate-50 p-2.5 text-[11px] dark:bg-slate-800/60">
-              <div className="flex items-center justify-between font-medium text-slate-600 dark:text-slate-300">
+            <div className="mb-2.5 space-y-1">
+              <div className="flex items-center justify-between text-zinc-600 dark:text-zinc-400">
                 <span>Merkle Store</span>
-                <span className="font-mono-num font-semibold text-blue-600 dark:text-blue-400">
+                <span className="font-mono-num font-semibold text-zinc-900 dark:text-zinc-100">
                   {stats.storage.total_compression_ratio.toFixed(1)}×
                 </span>
               </div>
-              <div className="font-mono-num mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                {formatBytes(stats.storage.raw_message_bytes)} →{' '}
-                {formatBytes(stats.storage.compressed_block_bytes)}
-              </div>
-              <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
-                {stats.storage.unique_prefix_blocks} blocks / {stats.storage.total_block_references}{' '}
-                refs
+              <div className="font-mono-num flex items-center justify-between text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                <span>
+                  {formatBytes(stats.storage.raw_message_bytes)} →{' '}
+                  {formatBytes(stats.storage.compressed_block_bytes)}
+                </span>
+                <span>{stats.storage.unique_prefix_blocks} blk</span>
               </div>
             </div>
           )}
 
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-              <Radio
-                className={`h-3 w-3 ${
-                  sseConnected ? 'animate-pulse text-emerald-500' : 'text-slate-400'
+          <div className="flex items-center justify-between border-t border-zinc-200/80 pt-2 dark:border-zinc-800">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  sseConnected ? 'bg-emerald-500' : 'bg-zinc-400'
                 }`}
               />
-              {sseConnected ? 'Live SSE' : 'Offline'}
+              {sseConnected ? 'Live' : 'Offline'}
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => void refresh()}
-                title="Refresh data"
+                title="Refresh"
                 aria-label="Refresh data"
-                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                className="rounded p-1 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
               <button
                 type="button"
                 onClick={() => setDark((d) => !d)}
-                title="Toggle dark mode"
+                title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
                 aria-label="Toggle dark mode"
-                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                className="rounded p-1 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
               >
                 {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               </button>
@@ -313,76 +397,143 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Content Workspace */}
-      <main className="min-w-0 flex-1 overflow-y-auto p-5 lg:p-6">
+      {/* Main Edge-to-Edge Workbench */}
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Top Breadcrumb Bar */}
+        <header className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-200 bg-[var(--surface-canvas)] px-4 dark:border-zinc-800">
+          <div className="flex items-center gap-2 text-[12.5px]">
+            <span className="text-zinc-500 dark:text-zinc-400">Workspace</span>
+            <span className="text-zinc-300 dark:text-zinc-700">/</span>
+            <span className="font-medium text-zinc-900 dark:text-zinc-100">{viewTitle[view]}</span>
+            {selectedRunId && (
+              <>
+                <span className="text-zinc-300 dark:text-zinc-700">/</span>
+                <span className="font-mono-num text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                  {selectedRunId}
+                </span>
+              </>
+            )}
+          </div>
+          {stats && (
+            <div className="font-mono-num hidden items-center gap-4 text-[11px] text-zinc-500 md:flex dark:text-zinc-400">
+              <span>
+                <strong className="font-medium text-zinc-900 dark:text-zinc-100">
+                  {stats.storage.total_runs}
+                </strong>{' '}
+                runs
+              </span>
+              <span>
+                <strong className="font-medium text-zinc-900 dark:text-zinc-100">
+                  {stats.storage.total_steps}
+                </strong>{' '}
+                spans
+              </span>
+              <span>
+                <strong className="font-medium text-teal-600 dark:text-teal-400">
+                  {stats.storage.dedup_ratio.toFixed(1)}×
+                </strong>{' '}
+                dedup
+              </span>
+            </div>
+          )}
+        </header>
+
         {loadError && (
           <div
             role="alert"
-            className="mb-4 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+            className="flex shrink-0 items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
           >
             <span>Failed to load trajectories: {loadError}</span>
             <button
               type="button"
               onClick={() => setLoadError(null)}
               aria-label="Dismiss error"
-              className="rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/50"
+              className="rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/40"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
-        {selectedRunId ? (
-          <TraceDetail
-            runId={selectedRunId}
-            initialTab={detailTab}
-            onBack={() => setSelectedRunId(null)}
-            onOpenRun={(id) => openRunDetail(id, 'messages')}
-            onCompareRun={openCompareForRun}
-          />
-        ) : view === 'traces' ? (
-          <RunsExplorer
-            stats={stats}
-            runs={runs}
-            knownProjects={knownProjects}
-            knownModels={knownModels}
-            loading={loading}
-            projectFilter={projectFilter}
-            statusFilter={statusFilter}
-            modelFilter={modelFilter}
-            toolFilter={toolFilter}
-            searchQuery={searchQuery}
-            seqPattern={seqPattern}
-            seqMatches={seqMatches}
-            seqError={seqError}
-            onProjectChange={setProjectFilter}
-            onStatusChange={setStatusFilter}
-            onModelChange={setModelFilter}
-            onToolChange={setToolFilter}
-            onSearchChange={setSearchQuery}
-            onSeqPatternChange={setSeqPattern}
-            onRunSeqMatch={handleSeqMatch}
-            onClearSeqMatch={() => {
-              setSeqMatches(null);
-              setSeqPattern('');
-              setSeqError(null);
-            }}
-            onSelectRun={(id) => openRunDetail(id, 'messages')}
-          />
-        ) : view === 'diff' ? (
-          <DiffLab
-            runs={catalogRuns}
-            initialPair={comparePair}
-            onOpenRun={(id) => openRunDetail(id, 'messages')}
-          />
-        ) : view === 'analytics' ? (
-          <AnalyticsView stats={stats} refreshTick={refreshTick} onOpenRun={openRunDetail} />
-        ) : view === 'export' ? (
-          <ExportStudio runs={catalogRuns} knownProjects={knownProjects} />
-        ) : (
-          <AtqlConsole onOpenRun={(id) => openRunDetail(id, 'messages')} />
-        )}
-      </main>
+        {/* Active View Surface */}
+        <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {view === 'traces' ? (
+            <RunsExplorer
+              stats={stats}
+              runs={runs}
+              selectedRunId={selectedRunId}
+              knownProjects={knownProjects}
+              knownModels={knownModels}
+              loading={loading}
+              projectFilter={projectFilter}
+              statusFilter={statusFilter}
+              modelFilter={modelFilter}
+              toolFilter={toolFilter}
+              searchQuery={searchQuery}
+              seqPattern={seqPattern}
+              seqMatches={seqMatches}
+              seqError={seqError}
+              onProjectChange={setProjectFilter}
+              onStatusChange={setStatusFilter}
+              onModelChange={setModelFilter}
+              onToolChange={setToolFilter}
+              onSearchChange={setSearchQuery}
+              onSeqPatternChange={setSeqPattern}
+              onRunSeqMatch={handleSeqMatch}
+              onClearSeqMatch={() => {
+                setSeqMatches(null);
+                setSeqPattern('');
+                setSeqError(null);
+              }}
+              onSelectRun={(id) => openRunDetail(id, 'messages')}
+            />
+          ) : view === 'diff' ? (
+            <DiffLab
+              runs={catalogRuns}
+              initialPair={comparePair}
+              onOpenRun={(id) => openRunDetail(id, 'messages')}
+            />
+          ) : view === 'analytics' ? (
+            <AnalyticsView stats={stats} refreshTick={refreshTick} onOpenRun={openRunDetail} />
+          ) : view === 'export' ? (
+            <ExportStudio runs={catalogRuns} knownProjects={knownProjects} />
+          ) : (
+            <AtqlConsole onOpenRun={(id) => openRunDetail(id, 'messages')} />
+          )}
+
+          {/* LangSmith Signature Slide-Over Master-Detail Trace Drawer */}
+          {selectedRunId && (
+            <div
+              className={`absolute inset-y-0 right-0 z-30 flex flex-col border-l border-zinc-200 bg-[var(--surface-canvas)] shadow-[-12px_0_32px_rgba(0,0,0,0.08)] dark:border-zinc-800 dark:shadow-[-12px_0_36px_rgba(0,0,0,0.55)] ${
+                drawerFullscreen ? 'inset-x-0 border-l-0' : 'w-full lg:w-[82%] xl:w-[78%]'
+              }`}
+            >
+              <TraceDetail
+                runId={selectedRunId}
+                initialTab={detailTab}
+                fullscreen={drawerFullscreen}
+                onToggleFullscreen={() => setDrawerFullscreen((f) => !f)}
+                hasPrev={activeRunIdx > 0}
+                hasNext={activeRunIdx >= 0 && activeRunIdx < activePool.length - 1}
+                onPrevRun={() => {
+                  if (activeRunIdx > 0) setSelectedRunId(activePool[activeRunIdx - 1].run_id);
+                }}
+                onNextRun={() => {
+                  if (activeRunIdx >= 0 && activeRunIdx < activePool.length - 1) {
+                    setSelectedRunId(activePool[activeRunIdx + 1].run_id);
+                  }
+                }}
+                onBack={() => {
+                  setSelectedRunId(null);
+                  setDrawerFullscreen(false);
+                }}
+                onOpenRun={(id) => openRunDetail(id, 'messages')}
+                onCompareRun={openCompareForRun}
+              />
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

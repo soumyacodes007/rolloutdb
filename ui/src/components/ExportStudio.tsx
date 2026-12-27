@@ -1,13 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Binary,
-  CheckCircle2,
-  Download,
-  FileJson,
-  FileSpreadsheet,
-  GitCompare,
-  Sparkles,
-} from 'lucide-react';
+import { CheckCircle2, Download } from 'lucide-react';
 import { downloadExport, formatTokens, previewExport } from '../api';
 import type {
   ExportFormat,
@@ -15,53 +7,43 @@ import type {
   ExportRequestParams,
   RunSummary,
 } from '../types';
+import { JsonHighlight } from './JsonHighlight';
 
 interface ExportStudioProps {
   runs: RunSummary[];
   knownProjects: string[];
 }
 
-const FORMAT_CARDS: Array<{
-  id: ExportFormat;
-  title: string;
-  ext: string;
-  desc: string;
-  icon: typeof FileJson;
-}> = [
+const FORMAT_TABS: Array<{ id: ExportFormat; title: string; ext: string; note: string }> = [
   {
     id: 'grpo_jsonl',
     title: 'GRPO / RLVR JSONL',
     ext: '.jsonl',
-    desc: 'Group-normalized advantages, exact token_ids, logprobs & loss_mask',
-    icon: FileJson,
+    note: 'Group-normalized advantages, exact token_ids, logprobs & loss_mask',
   },
   {
     id: 'rlpack',
     title: 'Binary RLPack',
     ext: '.rlpack',
-    desc: 'Zero-drift ZigZag/LEB128 + fp16 + bitmask binary tensor archive',
-    icon: Binary,
+    note: 'Zero-drift ZigZag/LEB128 + fp16 + bit-packed tensor archive',
   },
   {
     id: 'dpo_jsonl',
-    title: 'DPO Preference Pairs',
+    title: 'DPO Pairs',
     ext: '.jsonl',
-    desc: 'Chosen vs rejected rollouts mined per task with reward margin',
-    icon: GitCompare,
+    note: 'Chosen vs rejected rollouts mined per task with reward margin',
   },
   {
     id: 'parquet_runs',
     title: 'Apache Parquet (Runs)',
     ext: '.parquet',
-    desc: 'Zstd-compressed Arrow columnar table ready for DuckDB / Polars',
-    icon: FileSpreadsheet,
+    note: 'Zstd Arrow columnar runs table for DuckDB / Polars',
   },
   {
     id: 'parquet_steps',
     title: 'Apache Parquet (Steps)',
     ext: '.parquet',
-    desc: 'Full step waterfall + prompts + tools + exact RL token tensors',
-    icon: FileSpreadsheet,
+    note: 'Full step waterfall + reconstructed prompts + exact RL tensors',
   },
 ];
 
@@ -126,7 +108,6 @@ export function ExportStudio({ runs, knownProjects }: ExportStudioProps) {
 
   useEffect(() => {
     const reqId = ++previewReqRef.current;
-    // Clear stale cross-format preview immediately when format changes
     setPreview((prev) => (prev && prev.format === format ? prev : null));
     const timer = setTimeout(() => {
       setPreviewLoading(true);
@@ -144,7 +125,7 @@ export function ExportStudio({ runs, knownProjects }: ExportStudioProps) {
         .finally(() => {
           if (reqId === previewReqRef.current) setPreviewLoading(false);
         });
-    }, 150);
+    }, 120);
     return () => clearTimeout(timer);
   }, [requestParams, format]);
 
@@ -171,329 +152,296 @@ export function ExportStudio({ runs, knownProjects }: ExportStudioProps) {
   };
 
   const matchedPreview = preview && preview.format === format ? preview : null;
+  const activeTabMeta = FORMAT_TABS.find((t) => t.id === format)!;
   const tokenCoveragePct = Math.round((matchedPreview?.exact_token_id_coverage ?? 0) * 100);
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
-            <Sparkles className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-            RLVR &amp; Dataset Export Studio
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Zero-drift post-training datasets — export exact token IDs, logprobs, loss masks,
-            group-normalized GRPO advantages, DPO pairs, and Zstd Apache Parquet.
-          </p>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Top Format Underline Tab Bar + Primary Download Action */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-[var(--surface-subtle)] px-4 dark:border-zinc-800">
+        <div
+          aria-label="Export format selection"
+          className="flex h-full items-center gap-1 overflow-x-auto"
+        >
+          {FORMAT_TABS.map((t) => {
+            const active = format === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFormat(t.id)}
+                className={`h-full shrink-0 border-b-2 px-2.5 text-[12px] font-medium transition-colors ${
+                  active
+                    ? 'border-teal-600 text-zinc-950 dark:border-teal-400 dark:text-zinc-50'
+                    : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+              >
+                {t.title}
+                <span className="ml-1 font-mono text-[10px] text-zinc-400">{t.ext}</span>
+              </button>
+            );
+          })}
         </div>
+
         <button
           type="button"
           disabled={downloading}
           onClick={() => void handleDownload()}
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
         >
-          <Download className="h-4 w-4" />
-          {downloading ? 'Building Export...' : `Download ${format}`}
+          <Download className="h-3.5 w-3.5" />
+          {downloading ? 'Exporting...' : `Export ${activeTabMeta.ext}`}
         </button>
-      </header>
+      </div>
 
       {downloadStatus && (
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+          className="flex shrink-0 items-center gap-2 border-b border-emerald-500/25 bg-emerald-50/50 px-4 py-1.5 text-xs text-emerald-800 dark:bg-emerald-950/25 dark:text-emerald-300"
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
           <span>{downloadStatus}</span>
         </div>
       )}
 
-      {downloadError && (
+      {(downloadError || previewError) && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+          className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
         >
-          Download error: {downloadError}
+          {downloadError ?? previewError}
         </div>
       )}
 
-      {previewError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-        >
-          Preview error: {previewError}
-        </div>
-      )}
+      {/* Edge-to-Edge Split: Left Filter Rail + Right Live Preview */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <aside className="w-72 shrink-0 space-y-4 overflow-y-auto border-r border-zinc-200 bg-[var(--surface-subtle)] p-4 dark:border-zinc-800">
+          <div>
+            <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              Format
+            </div>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+              {activeTabMeta.note}
+            </p>
+          </div>
 
-      {/* Format Selector Cards */}
-      <section
-        aria-label="Export format selection"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
-      >
-        {FORMAT_CARDS.map((card) => {
-          const Icon = card.icon;
-          const active = format === card.id;
-          return (
-            <button
-              key={card.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setFormat(card.id)}
-              className={`rounded-xl border p-3.5 text-left transition ${
-                active
-                  ? 'border-blue-500 bg-blue-50/70 ring-1 ring-blue-500 dark:border-blue-400 dark:bg-blue-950/40'
-                  : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <Icon
-                  className={`h-4 w-4 ${
-                    active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                />
-                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                  {card.ext}
-                </span>
-              </div>
-              <div className="mt-2 text-xs font-semibold text-slate-900 dark:text-white">
-                {card.title}
-              </div>
-              <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                {card.desc}
-              </div>
-            </button>
-          );
-        })}
-      </section>
+          <div className="space-y-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+            <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              Curation Filters
+            </div>
 
-      {/* Filters & Live Telemetry */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Left: Filter Controls */}
-        <section className="space-y-3.5 rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-4 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-            Curation Filters
-          </h2>
+            {!isDpo && (
+              <div>
+                <label
+                  htmlFor="export-project"
+                  className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  Project
+                </label>
+                <select
+                  id="export-project"
+                  value={project}
+                  onChange={(e) => setProject(e.target.value)}
+                  className="h-7 w-full rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                >
+                  <option value="">All Projects</option>
+                  {knownProjects.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-          {!isDpo && (
             <div>
               <label
-                htmlFor="export-project"
-                className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                htmlFor="export-dataset"
+                className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300"
               >
-                Project
+                Dataset
               </label>
               <select
-                id="export-project"
-                value={project}
-                onChange={(e) => setProject(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                id="export-dataset"
+                value={dataset}
+                onChange={(e) => setDataset(e.target.value)}
+                className="h-7 w-full rounded-md border border-zinc-200 bg-white px-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               >
-                <option value="">All Projects</option>
-                {knownProjects.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
+                <option value="">All Datasets</option>
+                {datasets.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
                   </option>
                 ))}
               </select>
             </div>
-          )}
 
-          <div>
-            <label
-              htmlFor="export-dataset"
-              className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
-            >
-              Dataset
-            </label>
-            <select
-              id="export-dataset"
-              value={dataset}
-              onChange={(e) => setDataset(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-            >
-              <option value="">All Datasets</option>
-              {datasets.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {isDpo ? (
-            <div>
-              <label
-                htmlFor="export-min-margin"
-                className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Minimum Reward Margin (chosen − rejected)
-              </label>
-              <input
-                id="export-min-margin"
-                type="number"
-                step="0.1"
-                min="0"
-                value={minMargin}
-                onChange={(e) => setMinMargin(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              />
-            </div>
-          ) : (
-            <div>
-              <label
-                htmlFor="export-min-reward"
-                className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Minimum Reward (optional)
-              </label>
-              <input
-                id="export-min-reward"
-                type="number"
-                step="0.1"
-                value={minReward}
-                onChange={(e) => setMinReward(e.target.value)}
-                placeholder="e.g. 0.0 (leave blank for all)"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-              />
-            </div>
-          )}
-
-          {isGrpoLike && (
-            <>
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+            {isDpo ? (
+              <div>
+                <label
+                  htmlFor="export-min-margin"
+                  className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  Min Reward Margin
+                </label>
                 <input
-                  type="checkbox"
-                  checked={nonzeroVarianceOnly}
-                  onChange={(e) => setNonzeroVarianceOnly(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  id="export-min-margin"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={minMargin}
+                  onChange={(e) => setMinMargin(e.target.value)}
+                  className="h-7 w-full rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
-                <span>
-                  <strong className="block text-slate-800 dark:text-slate-100">
-                    Drop Zero-Variance Groups
-                  </strong>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Skip GRPO groups where all rollouts have identical reward (zero gradient).
-                  </span>
-                </span>
-              </label>
-
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="export-min-reward"
+                  className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  Min Reward (optional)
+                </label>
                 <input
-                  type="checkbox"
-                  checked={requireTokenIds}
-                  onChange={(e) => setRequireTokenIds(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  id="export-min-reward"
+                  type="number"
+                  step="0.1"
+                  value={minReward}
+                  onChange={(e) => setMinReward(e.target.value)}
+                  placeholder="Any"
+                  className="h-7 w-full rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
-                <span>
-                  <strong className="block text-slate-800 dark:text-slate-100">
-                    Require Exact token_ids
-                  </strong>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Enforce zero tokenization drift by filtering to rollouts with captured token IDs.
-                  </span>
-                </span>
-              </label>
-            </>
-          )}
-        </section>
+              </div>
+            )}
 
-        {/* Right: Live Preview Stats & Sample Payload */}
-        <section className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-              Live Export Preview
-            </h2>
-            {previewLoading && (
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Updating preview...
-              </span>
+            {isGrpoLike && (
+              <div className="space-y-2 pt-1">
+                <label className="flex cursor-pointer items-start gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={nonzeroVarianceOnly}
+                    onChange={(e) => setNonzeroVarianceOnly(e.target.checked)}
+                    className="mt-0.5 accent-teal-600"
+                  />
+                  <span>
+                    <span className="block font-medium text-zinc-800 dark:text-zinc-200">
+                      Drop Zero-Variance Groups
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      Skip groups with identical rewards (zero GRPO gradient).
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-start gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={requireTokenIds}
+                    onChange={(e) => setRequireTokenIds(e.target.checked)}
+                    className="mt-0.5 accent-teal-600"
+                  />
+                  <span>
+                    <span className="block font-medium text-zinc-800 dark:text-zinc-200">
+                      Require Exact token_ids
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      Guarantee 0% retokenization drift.
+                    </span>
+                  </span>
+                </label>
+              </div>
             )}
           </div>
+        </aside>
 
+        {/* Right Live Preview Workbench */}
+        <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--surface-canvas)]">
           {!matchedPreview ? (
-            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              {previewLoading ? 'Loading preview...' : 'Select filters to preview export payload.'}
+            <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
+              {previewLoading ? 'Computing live export preview...' : 'Select filters to preview.'}
             </div>
           ) : (
             <>
+              {/* Top Metric Strip */}
               {isDpo ? (
-                <div className="grid grid-cols-2 gap-3">
-                  <PreviewMetric
-                    label="Mined DPO Preference Pairs"
+                <div className="grid shrink-0 grid-cols-2 divide-x divide-zinc-200 border-b border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+                  <PreviewCell
+                    label="Mined DPO Pairs"
                     value={String(matchedPreview.pair_count ?? 0)}
-                    accent="blue"
+                    accent
                   />
-                  <PreviewMetric
-                    label="Effective Minimum Margin"
+                  <PreviewCell
+                    label="Effective Min Margin"
                     value={`≥ ${(requestParams.min_margin ?? 0.2).toFixed(2)}`}
-                    accent="emerald"
                   />
                 </div>
               ) : isParquet ? (
-                <div className="grid grid-cols-3 gap-3">
-                  <PreviewMetric
+                <div className="grid shrink-0 grid-cols-3 divide-x divide-zinc-200 border-b border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+                  <PreviewCell
                     label="Matching Runs"
                     value={String(matchedPreview.runs_count ?? 0)}
-                    accent="blue"
+                    accent
                   />
-                  <PreviewMetric
+                  <PreviewCell
                     label="Matching Steps"
                     value={String(matchedPreview.steps_count ?? 0)}
-                    accent="emerald"
                   />
-                  <PreviewMetric label="Codec" value="Arrow + Zstd" />
+                  <PreviewCell label="Codec" value="Arrow + Zstd" />
                 </div>
               ) : (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <PreviewMetric
+                <div className="shrink-0 border-b border-zinc-200 dark:border-zinc-800">
+                  <div className="grid grid-cols-2 divide-x divide-y divide-zinc-200 sm:grid-cols-4 sm:divide-y-0 dark:divide-zinc-800">
+                    <PreviewCell
                       label="Candidate Runs"
                       value={String(matchedPreview.total_candidate_runs ?? 0)}
                     />
-                    <PreviewMetric
+                    <PreviewCell
                       label="Exported Records"
                       value={String(matchedPreview.exported_records ?? 0)}
-                      accent="blue"
+                      accent
                     />
-                    <PreviewMetric
+                    <PreviewCell
                       label="Kept / Dropped Groups"
                       value={`${matchedPreview.kept_groups ?? 0} / ${matchedPreview.dropped_zero_variance_groups ?? 0}`}
-                      accent="emerald"
                     />
-                    <PreviewMetric
+                    <PreviewCell
                       label="Exported Tokens"
                       value={formatTokens(matchedPreview.total_tokens_exported ?? 0)}
                     />
                   </div>
-
-                  {/* Exact token_ids coverage bar */}
-                  <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="font-medium text-slate-600 dark:text-slate-300">
-                        Exact <code>token_ids</code> Coverage (Zero Retokenization Drift)
-                      </span>
-                      <span className="font-mono-num font-semibold text-blue-600 dark:text-blue-400">
-                        {tokenCoveragePct}%
-                      </span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                  <div className="flex items-center gap-3 border-t border-zinc-100 bg-[var(--surface-subtle)] px-4 py-2 text-[11px] dark:border-zinc-800/80">
+                    <span className="text-zinc-600 dark:text-zinc-400">
+                      Exact <code className="font-mono">token_ids</code> coverage
+                    </span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
                       <div
-                        className="h-full rounded-full bg-blue-600 transition-all"
+                        className="h-full rounded-full bg-teal-600 transition-all dark:bg-teal-400"
                         style={{ width: `${tokenCoveragePct}%` }}
                       />
                     </div>
+                    <span className="font-mono-num font-semibold text-teal-700 dark:text-teal-400">
+                      {tokenCoveragePct}%
+                    </span>
                   </div>
                 </div>
               )}
 
-              <div>
-                <div className="mb-1.5 text-[11px] font-semibold text-slate-500 uppercase dark:text-slate-400">
-                  Sample Records ({matchedPreview.sample?.length ?? 0} shown)
+              {/* Syntax-Highlighted Sample Payload */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+                <div className="mb-2 flex items-center justify-between text-[11px] text-zinc-500">
+                  <span className="font-semibold tracking-wider uppercase">
+                    Sample Records ({matchedPreview.sample?.length ?? 0} shown)
+                  </span>
+                  {previewLoading && <span>Refreshing...</span>}
                 </div>
-                <pre className="max-h-72 overflow-auto rounded-lg bg-slate-950 p-3.5 font-mono text-[11px] text-slate-100">
-                  {JSON.stringify(matchedPreview.sample ?? [], null, 2)}
-                </pre>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <JsonHighlight
+                    value={matchedPreview.sample ?? []}
+                    maxHeightClass="h-full max-h-full"
+                  />
+                </div>
               </div>
             </>
           )}
@@ -503,25 +451,25 @@ export function ExportStudio({ runs, knownProjects }: ExportStudioProps) {
   );
 }
 
-function PreviewMetric({
+function PreviewCell({
   label,
   value,
   accent,
 }: {
   label: string;
   value: string;
-  accent?: 'blue' | 'emerald';
+  accent?: boolean;
 }) {
-  const cls =
-    accent === 'blue'
-      ? 'text-blue-600 dark:text-blue-400'
-      : accent === 'emerald'
-        ? 'text-emerald-600 dark:text-emerald-400'
-        : 'text-slate-900 dark:text-white';
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-      <div className="text-[11px] text-slate-500 dark:text-slate-400">{label}</div>
-      <div className={`font-mono-num mt-0.5 text-lg font-semibold ${cls}`}>{value}</div>
+    <div className="px-4 py-2.5">
+      <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">{label}</div>
+      <div
+        className={`font-mono-num text-[15px] font-semibold ${
+          accent ? 'text-teal-700 dark:text-teal-400' : 'text-zinc-900 dark:text-zinc-100'
+        }`}
+      >
+        {value}
+      </div>
     </div>
   );
 }

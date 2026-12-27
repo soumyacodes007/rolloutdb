@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Copy,
+  Cpu,
   Flame,
   GitBranch,
   GitCompare,
-  Layers,
-  MessageSquare,
+  Maximize2,
+  Minimize2,
   Sparkles,
   Wrench,
   X,
@@ -29,21 +30,34 @@ import type {
   StepRecord,
   TurnCacheEvent,
 } from '../types';
-import { StatusPill } from './RunsExplorer';
+import { JsonHighlight } from './JsonHighlight';
+import { StatusDot } from './RunsExplorer';
+
+type InspectorTab = 'messages' | 'tools' | 'tokens' | 'cache' | 'raw';
 
 interface TraceDetailProps {
   runId: string;
   initialTab?: InspectorTab;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  hasPrev?: boolean;
+  hasNext?: boolean;
+  onPrevRun?: () => void;
+  onNextRun?: () => void;
   onBack: () => void;
   onOpenRun: (runId: string) => void;
   onCompareRun?: (runId: string) => void;
 }
 
-type InspectorTab = 'messages' | 'tools' | 'tokens' | 'cache' | 'raw';
-
 export function TraceDetail({
   runId,
   initialTab = 'messages',
+  fullscreen = false,
+  onToggleFullscreen,
+  hasPrev = false,
+  hasNext = false,
+  onPrevRun,
+  onNextRun,
   onBack,
   onOpenRun,
   onCompareRun,
@@ -57,7 +71,6 @@ export function TraceDetail({
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Fork modal state (native <dialog> via ref)
   const forkDialogRef = useRef<HTMLDialogElement | null>(null);
   const [forkStep, setForkStep] = useState<number>(0);
   const [forkChildId, setForkChildId] = useState('');
@@ -127,14 +140,19 @@ export function TraceDetail({
     return map;
   }, [detail]);
 
-  // True timestamp-based Gantt timeline bars (parent spans enclose child spans properly)
   const ganttBars = useMemo(() => {
     const bars = new Map<string, { leftPct: number; widthPct: number }>();
     if (!detail || detail.steps.length === 0) return bars;
 
     const childParentIds = new Set<string>();
+    const childrenByParent = new Map<string, string[]>();
     for (const s of detail.steps) {
-      if (s.parent_span_id) childParentIds.add(s.parent_span_id);
+      if (s.parent_span_id) {
+        childParentIds.add(s.parent_span_id);
+        const list = childrenByParent.get(s.parent_span_id) ?? [];
+        list.push(s.span_id);
+        childrenByParent.set(s.parent_span_id, list);
+      }
     }
 
     const parsed = detail.steps.map((s) => {
@@ -149,22 +167,12 @@ export function TraceDetail({
 
     if (allValid && maxEnd > minStart) {
       const totalSpan = maxEnd - minStart;
-      // Compute true recursive subtree end per parent span (never stretching unrelated containers to global maxEnd)
-      const childrenByParent = new Map<string, string[]>();
       const endById = new Map<string, number>();
-      for (const s of detail.steps) {
-        if (s.parent_span_id) {
-          const list = childrenByParent.get(s.parent_span_id) ?? [];
-          list.push(s.span_id);
-          childrenByParent.set(s.parent_span_id, list);
-        }
-      }
-      for (const p of parsed) {
-        endById.set(p.span_id, p.end);
-      }
-      const subtreeEndMemo = new Map<string, number>();
+      for (const p of parsed) endById.set(p.span_id, p.end);
+
+      const memo = new Map<string, number>();
       const getSubtreeEnd = (id: string, visiting: Set<string>): number => {
-        const cached = subtreeEndMemo.get(id);
+        const cached = memo.get(id);
         if (cached !== undefined) return cached;
         let best = endById.get(id) ?? minStart;
         if (visiting.has(id)) return best;
@@ -173,7 +181,7 @@ export function TraceDetail({
           best = Math.max(best, getSubtreeEnd(cid, visiting));
         }
         visiting.delete(id);
-        subtreeEndMemo.set(id, best);
+        memo.set(id, best);
         return best;
       };
 
@@ -187,7 +195,6 @@ export function TraceDetail({
       return bars;
     }
 
-    // Sequential fallback excluding container spans from cursor advance
     const leafTotal = Math.max(
       1,
       detail.steps
@@ -251,23 +258,42 @@ export function TraceDetail({
 
   if (loading) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-        Loading trace waterfall...
+      <div className="flex flex-1 flex-col">
+        <div className="flex h-11 items-center justify-between border-b border-zinc-200 px-4 dark:border-zinc-800">
+          <span className="font-mono text-xs text-zinc-500">Loading {runId}...</span>
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Close trace drawer"
+            className="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
+          Loading trace waterfall...
+        </div>
       </div>
     );
   }
 
   if (error || !detail) {
     return (
-      <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
-        <div>Failed to load trace: {error}</div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Traces
-        </button>
+      <div className="flex flex-1 flex-col">
+        <div className="flex h-11 items-center justify-between border-b border-zinc-200 px-4 dark:border-zinc-800">
+          <span className="text-xs font-medium text-red-600 dark:text-red-400">
+            Error loading trace
+          </span>
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Close trace drawer"
+            className="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-6 text-xs text-red-600 dark:text-red-400">{error}</div>
       </div>
     );
   }
@@ -275,118 +301,141 @@ export function TraceDetail({
   const { run, steps, evals } = detail;
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      {/* Top Breadcrumb & Summary Header */}
-      <header className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Top LangSmith Drawer Header Bar */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-[var(--surface-subtle)] px-3.5 dark:border-zinc-800">
+        <div className="flex min-w-0 items-center gap-2">
+          {/* Prev/Next Run Steppers (↑ / ↓) */}
+          <div className="flex items-center rounded border border-zinc-200 dark:border-zinc-800">
             <button
               type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              disabled={!hasPrev}
+              onClick={onPrevRun}
+              title="Previous run (↑)"
+              aria-label="Previous run"
+              className="p-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
-              <ArrowLeft className="h-3.5 w-3.5" /> Traces
+              <ChevronUp className="h-3.5 w-3.5" />
             </button>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-semibold text-slate-900 dark:text-white">
-                  {run.name}
-                </h1>
-                <StatusPill status={run.status} />
-                {run.reward !== null && (
-                  <span className="font-mono-num rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                    reward {run.reward.toFixed(2)}
-                  </span>
-                )}
-                {run.parent_run_id && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenRun(run.parent_run_id!)}
-                    className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 font-mono text-[11px] font-medium text-violet-700 hover:bg-violet-100 dark:bg-violet-950/60 dark:text-violet-300"
-                  >
-                    <GitBranch className="h-3 w-3" /> forked from {run.parent_run_id} @ step{' '}
-                    {run.fork_step}
-                  </button>
-                )}
-              </div>
-              <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-                <span>{run.run_id}</span>
-                <span>• {run.model ?? 'multi-model'}</span>
-                <span>
-                  • {formatTokens(run.total_input_tokens)} in /{' '}
-                  {formatTokens(run.total_output_tokens)} out
-                </span>
-                <span>• {formatCost(run.total_cost_usd)}</span>
-                <span>• {formatDuration(run.total_duration_ms)}</span>
-              </div>
-            </div>
+            <button
+              type="button"
+              disabled={!hasNext}
+              onClick={onNextRun}
+              title="Next run (↓)"
+              aria-label="Next run"
+              className="border-l border-zinc-200 p-1 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            {onCompareRun && (
-              <button
-                type="button"
-                onClick={() => onCompareRun(runId)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <GitCompare className="h-3.5 w-3.5" /> Compare Run
-              </button>
-            )}
+          <StatusDot status={run.status} />
+          <h1 className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+            {run.name}
+          </h1>
+          {run.reward !== null && (
+            <span
+              className={`font-mono-num shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${
+                run.reward >= 0.5
+                  ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+                  : 'border-red-500/30 text-red-600 dark:text-red-400'
+              }`}
+            >
+              r={run.reward.toFixed(2)}
+            </span>
+          )}
+          {run.parent_run_id && (
             <button
               type="button"
-              disabled={steps.length === 0}
-              onClick={openForkModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-blue-700 disabled:opacity-40"
+              onClick={() => onOpenRun(run.parent_run_id!)}
+              className="hidden shrink-0 items-center gap-1 rounded border border-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600 hover:text-zinc-900 sm:inline-flex dark:border-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              <GitBranch className="h-3.5 w-3.5" /> Fork at Step {selectedStep?.step_index ?? 0}
+              <GitBranch className="h-2.5 w-2.5" /> {run.parent_run_id}@{run.fork_step}
             </button>
-          </div>
+          )}
         </div>
 
-        {/* Inline Prompt Cache Bust Alert Banner */}
-        {cacheReport && cacheReport.bust_count > 0 && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-            <div className="flex items-center gap-2">
-              <Flame className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                <strong>{cacheReport.bust_count} Prompt Cache Busts</strong> detected (primary
-                cause:{' '}
-                <code className="rounded bg-amber-100 px-1 py-0.5 font-mono dark:bg-amber-900/70">
-                  {cacheReport.primary_cause}
-                </code>
-                ) — wasted{' '}
-                <strong className="font-mono-num">
-                  {formatTokens(cacheReport.total_wasted_tokens)} tokens (
-                  {formatCost(cacheReport.total_wasted_cost_usd)})
-                </strong>
-                .
-              </span>
-            </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onCompareRun && (
             <button
               type="button"
-              onClick={() => setTab('cache')}
-              className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700"
+              onClick={() => onCompareRun(runId)}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 px-2.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
-              Inspect Cache Forensics
+              <GitCompare className="h-3 w-3" /> Compare
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            disabled={steps.length === 0}
+            onClick={openForkModal}
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-zinc-900 px-2.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+          >
+            <GitBranch className="h-3 w-3" /> Fork #{selectedStep?.step_index ?? 0}
+          </button>
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              title={fullscreen ? 'Restore split drawer' : 'Expand full width'}
+              aria-label={fullscreen ? 'Restore split drawer' : 'Expand full width'}
+              className="rounded p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            >
+              {fullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onBack}
+            title="Close drawer (Esc)"
+            aria-label="Close trace drawer"
+            className="rounded p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </header>
 
-      {/* Split-Pane Waterfall (Left) + Tabbed Inspector (Right) */}
-      <div className="grid min-h-[540px] flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Left: Call Tree & Gantt Waterfall */}
-        <section className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-            <span className="text-xs font-semibold tracking-wide text-slate-600 uppercase dark:text-slate-300">
-              Execution Waterfall ({steps.length} spans)
-            </span>
-            <span className="font-mono-num text-[11px] text-slate-400">
-              Total {formatDuration(run.total_duration_ms)}
+      {/* Compact Inline Cache-Bust Notice Strip */}
+      {cacheReport && cacheReport.bust_count > 0 && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-50/70 px-4 py-1.5 text-[11.5px] text-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
+          <div className="flex items-center gap-2 truncate">
+            <Flame className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="truncate">
+              <strong>{cacheReport.bust_count} KV cache busts</strong> (
+              <code className="font-mono">{cacheReport.primary_cause}</code>) — wasted{' '}
+              <span className="font-mono-num font-medium">
+                {formatTokens(cacheReport.total_wasted_tokens)} tok (
+                {formatCost(cacheReport.total_wasted_cost_usd)})
+              </span>
             </span>
           </div>
+          <button
+            type="button"
+            onClick={() => setTab('cache')}
+            className="shrink-0 font-medium underline decoration-amber-500/60 underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100"
+          >
+            Inspect forensics →
+          </button>
+        </div>
+      )}
 
-          <div className="divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800/70">
+      {/* Edge-to-Edge Split Pane: Left Tree Waterfall + Right Trace Inspector */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Pane: LangSmith Run Tree Waterfall */}
+        <section className="flex w-[300px] shrink-0 flex-col border-r border-zinc-200 bg-[var(--surface-subtle)] md:w-[330px] dark:border-zinc-800">
+          <div className="flex h-8 shrink-0 items-center justify-between border-b border-zinc-200 px-3 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+            <span className="font-medium tracking-wide uppercase">
+              Trace Tree ({steps.length})
+            </span>
+            <span className="font-mono-num">{formatDuration(run.total_duration_ms)}</span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto py-1">
             {steps.map((step, idx) => {
               const depth = stepDepths.get(step.span_id) ?? 0;
               const bust = bustBySpan.get(step.span_id);
@@ -399,44 +448,50 @@ export function TraceDetail({
                   type="button"
                   aria-current={isSelected ? 'step' : undefined}
                   onClick={() => setSelectedIdx(idx)}
-                  className={`block w-full px-3 py-2.5 text-left transition ${
+                  className={`group block w-full px-2.5 py-1.5 text-left transition-colors ${
                     isSelected
-                      ? 'bg-blue-50/90 ring-1 ring-inset ring-blue-200 dark:bg-blue-950/40 dark:ring-blue-800'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      ? 'border-l-2 border-l-teal-600 bg-zinc-200/70 dark:border-l-teal-400 dark:bg-zinc-800/80'
+                      : 'border-l-2 border-l-transparent hover:bg-zinc-200/35 dark:hover:bg-zinc-800/40'
                   }`}
                 >
                   <div
                     className="flex items-center justify-between gap-2"
                     style={{ paddingLeft: `${depth * 14}px` }}
                   >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="font-mono-num text-[10px] text-slate-400">
-                        #{step.step_index}
-                      </span>
-                      <KindBadge kind={step.kind} />
-                      <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                    <div
+                      className={`flex min-w-0 items-center gap-1.5 ${
+                        depth > 0 ? 'border-l border-zinc-300 pl-2 dark:border-zinc-700' : ''
+                      }`}
+                    >
+                      <KindIcon kind={step.kind} isError={step.status === 'ERROR'} />
+                      <span
+                        className={`truncate text-[12px] ${
+                          step.status === 'ERROR'
+                            ? 'font-medium text-red-600 dark:text-red-400'
+                            : isSelected
+                              ? 'font-medium text-zinc-950 dark:text-zinc-50'
+                              : 'text-zinc-700 dark:text-zinc-300'
+                        }`}
+                      >
                         {step.tool_name ?? step.name}
                       </span>
-                      {step.status === 'ERROR' && (
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
-                      )}
                       {bust && (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/70 dark:text-amber-200">
-                          <Flame className="h-2.5 w-2.5" /> BUST
+                        <span className="shrink-0 font-mono text-[9.5px] font-semibold text-amber-600 uppercase dark:text-amber-400">
+                          BUST
                         </span>
                       )}
                     </div>
-                    <span className="font-mono-num shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-mono-num shrink-0 text-[10.5px] text-zinc-500 dark:text-zinc-400">
                       {formatDuration(step.duration_ms)}
                     </span>
                   </div>
 
-                  {/* Proportional Gantt Bar + Token pill */}
+                  {/* Thin LangSmith-style Waterfall Bar */}
                   <div
-                    className="mt-1.5 flex items-center gap-2"
-                    style={{ paddingLeft: `${depth * 14}px` }}
+                    className="mt-1 flex items-center gap-2"
+                    style={{ paddingLeft: `${depth * 14 + (depth > 0 ? 9 : 0)}px` }}
                   >
-                    <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800">
                       <div
                         className={`absolute top-0 h-full rounded-full ${
                           step.status === 'ERROR'
@@ -444,16 +499,14 @@ export function TraceDetail({
                             : bust
                               ? 'bg-amber-500'
                               : step.kind === 'LLM'
-                                ? 'bg-blue-500'
-                                : step.kind === 'AGENT'
-                                  ? 'bg-violet-500'
-                                  : 'bg-emerald-500'
+                                ? 'bg-teal-600 dark:bg-teal-400'
+                                : 'bg-zinc-500 dark:bg-zinc-400'
                         }`}
                         style={{ left: `${bar.leftPct}%`, width: `${bar.widthPct}%` }}
                       />
                     </div>
                     {(step.input_tokens > 0 || step.output_tokens > 0) && (
-                      <span className="font-mono-num text-[10px] text-slate-400">
+                      <span className="font-mono-num shrink-0 text-[10px] text-zinc-500 dark:text-zinc-400">
                         {formatTokens(step.input_tokens)}→{formatTokens(step.output_tokens)}
                       </span>
                     )}
@@ -464,25 +517,22 @@ export function TraceDetail({
           </div>
 
           {evals.length > 0 && (
-            <div className="border-t border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-              <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                Evaluations ({evals.length})
+            <div className="shrink-0 border-t border-zinc-200 px-3 py-2 dark:border-zinc-800">
+              <div className="mb-1 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
+                Feedback / Evals
               </div>
               <div className="space-y-1">
                 {evals.map((ev) => (
-                  <div
-                    key={ev.eval_id}
-                    className="flex items-center justify-between rounded-md bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-700"
-                  >
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {ev.name}
-                    </span>
+                  <div key={ev.eval_id} className="flex items-center justify-between text-[11px]">
+                    <span className="truncate text-zinc-700 dark:text-zinc-300">{ev.name}</span>
                     <span
-                      className={`font-mono-num font-semibold ${
-                        ev.passed ? 'text-emerald-600' : 'text-red-600'
+                      className={`font-mono-num font-medium ${
+                        ev.passed
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
                       }`}
                     >
-                      {ev.score.toFixed(2)} ({ev.passed ? 'PASS' : 'FAIL'})
+                      {ev.score.toFixed(2)}
                     </span>
                   </div>
                 ))}
@@ -491,8 +541,34 @@ export function TraceDetail({
           )}
         </section>
 
-        {/* Right: Tabbed Step Inspector */}
-        <section className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
+        {/* Right Pane: Metadata Strip + Underline Tabs + Payload Inspector */}
+        <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--surface-canvas)]">
+          {/* Compact Step Metadata Strip */}
+          {selectedStep && (
+            <div className="font-mono-num flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-zinc-200 px-4 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+              <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                #{selectedStep.step_index} {selectedStep.kind}
+              </span>
+              {selectedStep.model && <span>model: {selectedStep.model}</span>}
+              <span>latency: {formatDuration(selectedStep.duration_ms)}</span>
+              {(selectedStep.input_tokens > 0 || selectedStep.output_tokens > 0) && (
+                <span>
+                  tokens: {formatTokens(selectedStep.input_tokens)}→
+                  {formatTokens(selectedStep.output_tokens)} (
+                  {selectedStep.input_tokens > 0
+                    ? Math.round((selectedStep.cached_tokens / selectedStep.input_tokens) * 100)
+                    : 0}
+                  % cached)
+                </span>
+              )}
+              {selectedStep.cost_usd > 0 && <span>cost: {formatCost(selectedStep.cost_usd)}</span>}
+              {selectedStep.prefix_hash && (
+                <span>prefix: {selectedStep.prefix_hash.slice(0, 10)}</span>
+              )}
+            </div>
+          )}
+
+          {/* Crisp Underline Tab Bar */}
           <div
             role="tablist"
             aria-label="Step inspector tabs"
@@ -511,30 +587,17 @@ export function TraceDetail({
                 document.getElementById(`tab-${nextTab}`)?.focus();
               }
             }}
-            className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/70 px-3 pt-2 dark:border-slate-800 dark:bg-slate-800/40"
+            className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-200 px-4 dark:border-zinc-800"
           >
             {(
               [
-                { id: 'messages', label: 'Messages', icon: MessageSquare },
-                {
-                  id: 'tools',
-                  label: `Tools (${selectedStep?.tool_calls.length ?? 0})`,
-                  icon: Wrench,
-                },
-                {
-                  id: 'tokens',
-                  label: `Tokens (${selectedStep?.token_ids?.length ?? 0})`,
-                  icon: Sparkles,
-                },
-                {
-                  id: 'cache',
-                  label: `Cache (${cacheReport?.bust_count ?? 0})`,
-                  icon: Flame,
-                },
-                { id: 'raw', label: 'JSON', icon: Code2 },
+                { id: 'messages', label: 'Run' },
+                { id: 'tools', label: `Tool Calls (${selectedStep?.tool_calls.length ?? 0})` },
+                { id: 'tokens', label: `Tokens (${selectedStep?.token_ids?.length ?? 0})` },
+                { id: 'cache', label: `Cache (${cacheReport?.bust_count ?? 0})` },
+                { id: 'raw', label: 'Raw JSON' },
               ] as const
             ).map((t) => {
-              const Icon = t.icon;
               const active = tab === t.id;
               return (
                 <button
@@ -546,13 +609,12 @@ export function TraceDetail({
                   aria-controls={`panel-${t.id}`}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium transition ${
+                  className={`h-full border-b-2 px-2.5 text-[12px] font-medium transition-colors ${
                     active
-                      ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                      : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      ? 'border-teal-600 text-zinc-950 dark:border-teal-400 dark:text-zinc-50'
+                      : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
                   {t.label}
                 </button>
               );
@@ -568,7 +630,7 @@ export function TraceDetail({
             {tab === 'cache' ? (
               <CacheTab report={cacheReport} />
             ) : !selectedStep ? (
-              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="py-12 text-center text-xs text-zinc-500">
                 No steps recorded for this run.
               </div>
             ) : (
@@ -577,24 +639,25 @@ export function TraceDetail({
                 {tab === 'tools' && <ToolCallsTab step={selectedStep} />}
                 {tab === 'tokens' && <TokensTab step={selectedStep} />}
                 {tab === 'raw' && (
-                  <div>
-                    <div className="mb-2 flex justify-end">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
+                        <Code2 className="h-3.5 w-3.5" /> Span Payload ({selectedStep.span_id})
+                      </span>
                       <button
                         type="button"
                         onClick={() => void handleCopyJson()}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                        className="inline-flex h-6 items-center gap-1 rounded border border-zinc-200 px-2 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                       >
                         {copied ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <Check className="h-3 w-3 text-emerald-600" />
                         ) : (
-                          <Copy className="h-3.5 w-3.5" />
+                          <Copy className="h-3 w-3" />
                         )}
-                        {copied ? 'Copied' : 'Copy JSON'}
+                        {copied ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3.5 font-mono text-xs text-slate-100">
-                      {JSON.stringify(selectedStep, null, 2)}
-                    </pre>
+                    <JsonHighlight value={selectedStep} maxHeightClass="max-h-[68vh]" />
                   </div>
                 )}
               </>
@@ -609,38 +672,36 @@ export function TraceDetail({
         aria-labelledby="fork-dialog-title"
         {...({ closedby: 'any' } as Record<string, string>)}
         onClick={(e) => {
-          if (e.target === forkDialogRef.current) {
-            closeForkModal();
-          }
+          if (e.target === forkDialogRef.current) closeForkModal();
         }}
-        className="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        className="m-auto w-full max-w-md rounded-lg border border-zinc-200 bg-white p-0 text-zinc-900 shadow-lg dark:border-zinc-800 dark:bg-[#111113] dark:text-zinc-100"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <h2 id="fork-dialog-title" className="flex items-center gap-2 text-sm font-semibold">
-            <GitBranch className="h-4 w-4 text-blue-600" />
+        <div className="flex h-11 items-center justify-between border-b border-zinc-200 px-4 dark:border-zinc-800">
+          <h2 id="fork-dialog-title" className="flex items-center gap-2 text-[13px] font-semibold">
+            <GitBranch className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
             Zero-Copy CoW Fork
           </h2>
           <button
             type="button"
             onClick={closeForkModal}
             aria-label="Close dialog"
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+            className="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-5">
+        <div className="p-4">
           {!forkResult ? (
-            <form onSubmit={handleConfirmFork} className="space-y-4">
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                Branches <code className="font-mono font-semibold">{runId}</code> with{' '}
-                <strong>0 extra prefix bytes</strong> by referencing the parent&apos;s BLAKE3 Merkle
-                prefix blocks and generating tool playback cassettes for remaining steps.
+            <form onSubmit={handleConfirmFork} className="space-y-3.5">
+              <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                Branches <code className="font-mono text-zinc-900 dark:text-zinc-100">{runId}</code>{' '}
+                with <strong>0 extra prefix bytes</strong> by referencing the parent&apos;s BLAKE3
+                prefix blocks and generating tool replay cassettes.
               </p>
               <div>
                 <label
                   htmlFor="fork-step-select"
-                  className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300"
                 >
                   Fork at Step Index
                 </label>
@@ -648,11 +709,11 @@ export function TraceDetail({
                   id="fork-step-select"
                   value={forkStep}
                   onChange={(e) => setForkStep(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="h-8 w-full rounded-md border border-zinc-200 bg-transparent px-2.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 >
                   {steps.map((s) => (
                     <option key={s.span_id} value={s.step_index}>
-                      Step #{s.step_index} — {s.kind}: {s.tool_name ?? s.name} ({s.status})
+                      #{s.step_index} — {s.kind}: {s.tool_name ?? s.name} ({s.status})
                     </option>
                   ))}
                 </select>
@@ -660,9 +721,9 @@ export function TraceDetail({
               <div>
                 <label
                   htmlFor="fork-child-id"
-                  className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  className="mb-1 block text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300"
                 >
-                  Optional Child Run ID
+                  Child Run ID (optional)
                 </label>
                 <input
                   id="fork-child-id"
@@ -670,7 +731,7 @@ export function TraceDetail({
                   value={forkChildId}
                   onChange={(e) => setForkChildId(e.target.value)}
                   placeholder="auto-generated if blank"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="h-8 w-full rounded-md border border-zinc-200 bg-transparent px-2.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
               </div>
               {forkError && (
@@ -682,45 +743,45 @@ export function TraceDetail({
                 <button
                   type="button"
                   onClick={closeForkModal}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                  className="h-7 rounded-md border border-zinc-200 px-3 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={forking}
-                  className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  className="h-7 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                 >
-                  {forking ? 'Forking...' : 'Create Zero-Copy Fork'}
+                  {forking ? 'Forking...' : 'Create Fork'}
                 </button>
               </div>
             </form>
           ) : (
             <div className="space-y-3 text-xs">
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
-                Created CoW fork{' '}
+              <div className="rounded-md border border-emerald-500/30 bg-emerald-50/50 p-3 text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                Created fork{' '}
                 <code className="font-mono font-semibold">{forkResult.fork.child_run_id}</code> at
                 step #{forkResult.fork.fork_step}.
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-800">
-                  <div className="text-[11px] text-slate-500">Reconstructed Messages</div>
-                  <div className="font-mono-num text-base font-semibold">
+              <div className="grid grid-cols-2 divide-x divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+                <div className="p-2.5">
+                  <div className="text-[11px] text-zinc-500">Reconstructed Messages</div>
+                  <div className="font-mono-num text-sm font-semibold">
                     {forkResult.reconstructed_messages.length}
                   </div>
                 </div>
-                <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-800">
-                  <div className="text-[11px] text-slate-500">Tool Playback Cassettes</div>
-                  <div className="font-mono-num text-base font-semibold">
+                <div className="p-2.5">
+                  <div className="text-[11px] text-zinc-500">Tool Cassettes</div>
+                  <div className="font-mono-num text-sm font-semibold">
                     {forkResult.tool_cassettes.length}
                   </div>
                 </div>
               </div>
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={closeForkModal}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                  className="h-7 rounded-md border border-zinc-200 px-3 font-medium text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
                 >
                   Close
                 </button>
@@ -730,7 +791,7 @@ export function TraceDetail({
                     closeForkModal();
                     onOpenRun(forkResult.fork.child_run_id);
                   }}
-                  className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-medium text-white hover:bg-blue-700"
+                  className="h-7 rounded-md bg-zinc-900 px-3 font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
                 >
                   Open Forked Run
                 </button>
@@ -743,82 +804,117 @@ export function TraceDetail({
   );
 }
 
+function KindIcon({ kind, isError }: { kind: string; isError: boolean }) {
+  const cls = isError
+    ? 'h-3 w-3 shrink-0 text-red-500'
+    : kind === 'LLM'
+      ? 'h-3 w-3 shrink-0 text-teal-600 dark:text-teal-400'
+      : 'h-3 w-3 shrink-0 text-zinc-500 dark:text-zinc-400';
+  if (kind === 'LLM') return <Sparkles className={cls} />;
+  if (kind === 'TOOL' || kind === 'MCP') return <Wrench className={cls} />;
+  return <Cpu className={cls} />;
+}
+
 function MessagesTab({ step }: { step: StepRecord }) {
+  const roleLabel = (role: string) => {
+    const r = role.toLowerCase();
+    if (r === 'user') return 'Human';
+    if (r === 'assistant') return 'AI';
+    if (r === 'system' || r === 'developer') return 'System';
+    if (r === 'tool') return 'Tool';
+    return role;
+  };
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {step.error_message && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          <div className="mb-1 font-semibold">Error</div>
-          <pre className="whitespace-pre-wrap font-mono">{step.error_message}</pre>
+        <div className="rounded-md border border-red-500/30 bg-red-50/50 dark:bg-red-950/20">
+          <div className="border-b border-red-500/20 px-3 py-1.5 text-[11px] font-semibold text-red-700 uppercase dark:text-red-400">
+            Error
+          </div>
+          <pre className="font-mono-num overflow-x-auto p-3 whitespace-pre-wrap text-[11.5px] leading-relaxed text-red-800 dark:text-red-300">
+            {step.error_message}
+          </pre>
         </div>
       )}
 
+      {/* Input Section */}
       {step.input_messages.length > 0 ? (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-semibold tracking-wide uppercase">
-              Reconstructed Merkle Prompt ({step.input_messages.length} messages)
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              Input · {step.input_messages.length} Messages (Merkle Reconstructed)
             </span>
-            {step.prefix_hash && (
-              <span className="font-mono text-[11px] text-slate-400">
-                prefix: {step.prefix_hash.slice(0, 12)}…
-              </span>
-            )}
           </div>
-          {step.input_messages.map((m, i) => (
-            <div
-              key={i}
-              className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40"
-            >
-              <div className="mb-1 flex items-center justify-between">
-                <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 uppercase dark:bg-slate-700 dark:text-slate-200">
-                  [{i}] {m.role}
-                </span>
-                {step.block_hashes[i] && (
-                  <span className="font-mono text-[10px] text-slate-400">
-                    blake3:{step.block_hashes[i].slice(0, 10)}
+          <div className="divide-y divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {step.input_messages.map((m, i) => (
+              <div key={i} className="bg-[var(--surface-canvas)]">
+                <div className="flex items-center justify-between bg-[var(--surface-subtle)] px-3 py-1 text-[11px]">
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                    {roleLabel(m.role)}
+                    {m.name ? (
+                      <span className="ml-1.5 font-mono text-[10.5px] text-zinc-500">
+                        ({m.name})
+                      </span>
+                    ) : null}
                   </span>
-                )}
-              </div>
-              {m.content && (
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-xs text-slate-800 dark:text-slate-200">
-                  {m.content}
-                </pre>
-              )}
-              {m.tool_calls && m.tool_calls.length > 0 && (
-                <div className="mt-2 space-y-1">
-                  {m.tool_calls.map((tc, j) => (
-                    <div
-                      key={`${tc.id}-${j}`}
-                      className="rounded bg-slate-100 px-2 py-1 font-mono text-[11px] text-blue-700 dark:bg-slate-900 dark:text-blue-300"
-                    >
-                      call {tc.name}({JSON.stringify(tc.arguments)})
-                    </div>
-                  ))}
+                  {step.block_hashes[i] && (
+                    <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+                      #{i} · {step.block_hashes[i].slice(0, 10)}
+                    </span>
+                  )}
                 </div>
-              )}
-            </div>
-          ))}
-        </div>
-      ) : (
-        step.input_text && (
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-            <div className="mb-1 text-[11px] font-semibold text-slate-500 uppercase">Input</div>
-            <pre className="whitespace-pre-wrap font-mono text-xs text-slate-800 dark:text-slate-200">
-              {step.input_text}
-            </pre>
+                <div className="space-y-2 p-3">
+                  {m.content && (
+                    <pre className="font-mono-num max-h-56 overflow-y-auto whitespace-pre-wrap text-[11.5px] leading-[1.55] text-zinc-800 dark:text-zinc-200">
+                      {m.content}
+                    </pre>
+                  )}
+                  {m.tool_calls && m.tool_calls.length > 0 && (
+                    <div className="space-y-1.5">
+                      {m.tool_calls.map((tc, j) => (
+                        <div
+                          key={`${tc.id}-${j}`}
+                          className="rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] dark:border-zinc-800 dark:bg-zinc-900/60"
+                        >
+                          <span className="font-semibold text-teal-700 dark:text-teal-400">
+                            {tc.name}
+                          </span>
+                          <span className="text-zinc-500">({JSON.stringify(tc.arguments)})</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
-        )
-      )}
+        </div>
+      ) : step.input_text ? (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+            Input
+          </div>
+          <pre className="font-mono-num overflow-x-auto rounded-md border border-zinc-200 bg-[var(--surface-subtle)] p-3 whitespace-pre-wrap text-[11.5px] leading-[1.55] text-zinc-800 dark:border-zinc-800 dark:text-zinc-200">
+            {step.input_text}
+          </pre>
+        </div>
+      ) : null}
 
+      {/* Output Section */}
       {step.output_text && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900/60 dark:bg-blue-950/30">
-          <div className="mb-1 text-[11px] font-semibold text-blue-700 uppercase dark:text-blue-300">
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
             Output
           </div>
-          <pre className="whitespace-pre-wrap font-mono text-xs text-slate-900 dark:text-slate-100">
-            {step.output_text}
-          </pre>
+          <div className="overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800">
+            <div className="bg-[var(--surface-subtle)] px-3 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-400">
+              {step.kind === 'LLM' ? 'AI Response' : 'Tool Result'}
+            </div>
+            <pre className="font-mono-num max-h-72 overflow-y-auto p-3 whitespace-pre-wrap text-[11.5px] leading-[1.55] text-zinc-900 dark:text-zinc-100">
+              {step.output_text}
+            </pre>
+          </div>
         </div>
       )}
 
@@ -826,7 +922,7 @@ function MessagesTab({ step }: { step: StepRecord }) {
         step.input_messages.length === 0 &&
         !step.input_text &&
         !step.output_text && (
-          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="py-10 text-center text-xs text-zinc-500">
             No input messages or text payload recorded for step #{step.step_index}.
           </div>
         )}
@@ -837,7 +933,7 @@ function MessagesTab({ step }: { step: StepRecord }) {
 function ToolCallsTab({ step }: { step: StepRecord }) {
   if (step.tool_calls.length === 0) {
     return (
-      <div className="py-10 text-center text-xs text-slate-500">
+      <div className="py-10 text-center text-xs text-zinc-500">
         No tool calls emitted on step #{step.step_index}.
       </div>
     );
@@ -847,17 +943,17 @@ function ToolCallsTab({ step }: { step: StepRecord }) {
       {step.tool_calls.map((tc, idx) => (
         <div
           key={`${tc.id}-${idx}`}
-          className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-800/40"
+          className="overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800"
         >
-          <div className="mb-2 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-blue-700 dark:text-blue-400">
-              <Wrench className="h-3.5 w-3.5" /> {tc.name}
+          <div className="flex items-center justify-between border-b border-zinc-200 bg-[var(--surface-subtle)] px-3 py-1.5 text-xs dark:border-zinc-800">
+            <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-teal-700 dark:text-teal-400">
+              <Wrench className="h-3 w-3" /> {tc.name}
             </span>
-            <span className="font-mono text-[11px] text-slate-400">{tc.id}</span>
+            <span className="font-mono text-[10.5px] text-zinc-500">{tc.id}</span>
           </div>
-          <pre className="overflow-x-auto rounded-md bg-slate-950 p-3 font-mono text-xs text-slate-100">
-            {JSON.stringify(tc.arguments, null, 2)}
-          </pre>
+          <div className="p-2">
+            <JsonHighlight value={tc.arguments} maxHeightClass="max-h-72" />
+          </div>
         </div>
       ))}
     </div>
@@ -875,9 +971,8 @@ function TokensTab({ step }: { step: StepRecord }) {
 
   if (!step.token_ids || step.token_ids.length === 0) {
     return (
-      <div className="py-10 text-center text-xs text-slate-500">
-        No exact RL <code>token_ids</code> captured for this step. Enable logprobs/token_ids on your
-        vLLM/OpenAI proxy or SDK ingest.
+      <div className="py-10 text-center text-xs text-zinc-500">
+        No exact RL <code>token_ids</code> captured for this step.
       </div>
     );
   }
@@ -890,24 +985,22 @@ function TokensTab({ step }: { step: StepRecord }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60">
-        <span className="font-mono-num">
-          <strong>{step.token_ids.length}</strong> exact token IDs (0% retokenization drift)
+      <div className="font-mono-num flex flex-wrap items-center gap-4 rounded-md border border-zinc-200 bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] dark:border-zinc-800">
+        <span>
+          <strong>{step.token_ids.length}</strong> exact token IDs (0% drift)
         </span>
-        {hasMask ? (
+        {hasMask && (
           <>
-            <span className="text-blue-700 dark:text-blue-400">
-              ■ Assistant trained (loss_mask=1): {trainedCount}
+            <span className="text-teal-700 dark:text-teal-400">
+              trained (mask=1): {trainedCount}
             </span>
-            <span className="text-slate-500">
-              ■ Prompt/Tool masked (loss_mask=0): {step.token_ids.length - trainedCount}
+            <span className="text-zinc-500">
+              masked (mask=0): {step.token_ids.length - trainedCount}
             </span>
           </>
-        ) : (
-          <span className="text-slate-500">loss_mask not recorded (all tokens highlighted)</span>
         )}
       </div>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1">
         {slice.map((tid, i) => {
           const active = isTrained(i);
           const lp = lps[i];
@@ -916,27 +1009,27 @@ function TokensTab({ step }: { step: StepRecord }) {
             <div
               key={i}
               title={`pos=${i} token_id=${tid} logprob=${hasLp ? lp.toFixed(4) : 'n/a'} loss_mask=${active ? 1 : 0}`}
-              className={`font-mono-num rounded-md border px-2 py-1 text-[11px] ${
+              className={`font-mono-num rounded border px-1.5 py-0.5 text-[11px] ${
                 active
-                  ? 'border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
-                  : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                  ? 'border-teal-500/40 bg-teal-50/60 text-teal-900 dark:bg-teal-950/30 dark:text-teal-200'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
               }`}
             >
-              <div className="font-semibold">{tid}</div>
-              {hasLp && <div className="text-[10px] opacity-75">{lp.toFixed(2)}</div>}
+              <span className="font-medium">{tid}</span>
+              {hasLp && <span className="ml-1 text-[10px] opacity-65">{lp.toFixed(2)}</span>}
             </div>
           );
         })}
       </div>
       {step.token_ids.length > visibleCount && (
-        <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
+        <div className="flex items-center justify-between pt-1 text-xs text-zinc-500">
           <span>
-            Showing {visibleCount} of {step.token_ids.length} tokens
+            Showing {visibleCount} / {step.token_ids.length} tokens
           </span>
           <button
             type="button"
             onClick={() => setVisibleCount((n) => n + TOKENS_PAGE_SIZE)}
-            className="rounded-lg border border-slate-200 px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="h-7 rounded-md border border-zinc-200 px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
             Load next {TOKENS_PAGE_SIZE}
           </button>
@@ -949,92 +1042,72 @@ function TokensTab({ step }: { step: StepRecord }) {
 function CacheTab({ report }: { report: CacheAnalysisReport | null }) {
   if (!report || report.turns.length === 0) {
     return (
-      <div className="py-10 text-center text-xs text-slate-500">
+      <div className="py-10 text-center text-xs text-zinc-500">
         No multi-turn LLM prompt history available for cache analysis.
       </div>
     );
   }
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <MiniStat label="LLM Turns" value={String(report.total_llm_turns)} />
-        <MiniStat label="Cache Hit Rate" value={`${(report.cache_hit_rate * 100).toFixed(1)}%`} />
-        <MiniStat label="Busts Detected" value={String(report.bust_count)} />
-        <MiniStat label="Wasted Cost" value={formatCost(report.total_wasted_cost_usd)} />
+      <div className="grid grid-cols-4 divide-x divide-zinc-200 rounded-md border border-zinc-200 bg-[var(--surface-subtle)] dark:divide-zinc-800 dark:border-zinc-800">
+        <div className="px-3 py-2">
+          <div className="text-[10.5px] text-zinc-500">LLM Turns</div>
+          <div className="font-mono-num text-sm font-semibold">{report.total_llm_turns}</div>
+        </div>
+        <div className="px-3 py-2">
+          <div className="text-[10.5px] text-zinc-500">Hit Rate</div>
+          <div className="font-mono-num text-sm font-semibold text-teal-700 dark:text-teal-400">
+            {(report.cache_hit_rate * 100).toFixed(1)}%
+          </div>
+        </div>
+        <div className="px-3 py-2">
+          <div className="text-[10.5px] text-zinc-500">Busts</div>
+          <div className="font-mono-num text-sm font-semibold text-amber-600 dark:text-amber-400">
+            {report.bust_count}
+          </div>
+        </div>
+        <div className="px-3 py-2">
+          <div className="text-[10.5px] text-zinc-500">Wasted Cost</div>
+          <div className="font-mono-num text-sm font-semibold text-red-600 dark:text-red-400">
+            {formatCost(report.total_wasted_cost_usd)}
+          </div>
+        </div>
       </div>
 
-      <div className="space-y-2">
+      <div className="divide-y divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
         {report.turns.map((t) => (
           <div
             key={t.span_id}
-            className={`rounded-lg border p-3 text-xs ${
-              t.busted
-                ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/30'
-                : 'border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40'
+            className={`px-3.5 py-2.5 text-xs ${
+              t.busted ? 'bg-amber-50/40 dark:bg-amber-950/15' : ''
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-mono-num font-semibold">Step #{t.step_index}</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                <span className="font-mono text-[11px] font-semibold">Step #{t.step_index}</span>
+                <code
+                  className={`rounded border px-1.5 py-0.2 font-mono text-[10.5px] ${
                     t.busted
-                      ? 'bg-amber-200/80 text-amber-900 dark:bg-amber-900 dark:text-amber-100'
-                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                      ? 'border-amber-500/40 text-amber-700 dark:text-amber-300'
+                      : 'border-zinc-200 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400'
                   }`}
                 >
                   {t.cause}
-                </span>
-                {t.divergence_message_index !== null && (
-                  <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
-                    diverged @ msg[{t.divergence_message_index}]
-                  </span>
-                )}
+                </code>
               </div>
-              <div className="font-mono-num text-[11px] text-slate-600 dark:text-slate-300">
+              <span className="font-mono-num text-[11px] text-zinc-500">
                 {formatTokens(t.cached_tokens)}/{formatTokens(t.input_tokens)} cached
                 {t.wasted_tokens > 0 && (
-                  <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">
-                    -{formatTokens(t.wasted_tokens)} tok ({formatCost(t.wasted_cost_usd)})
+                  <span className="ml-2 font-medium text-red-600 dark:text-red-400">
+                    -{formatTokens(t.wasted_tokens)} ({formatCost(t.wasted_cost_usd)})
                   </span>
                 )}
-              </div>
+              </span>
             </div>
-            <p className="mt-1.5 text-slate-600 dark:text-slate-300">{t.explanation}</p>
+            <p className="mt-1 text-[11.5px] text-zinc-600 dark:text-zinc-400">{t.explanation}</p>
           </div>
         ))}
       </div>
     </div>
-  );
-}
-
-function MiniStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
-      <div className="text-[11px] text-slate-500">{label}</div>
-      <div className="font-mono-num text-base font-semibold text-slate-900 dark:text-white">
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function KindBadge({ kind }: { kind: string }) {
-  const styles: Record<string, string> = {
-    AGENT: 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300',
-    LLM: 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300',
-    TOOL: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
-    MCP: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300',
-    RETRIEVER: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
-  };
-  return (
-    <span
-      className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-        styles[kind] ?? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-      }`}
-    >
-      {kind === 'AGENT' && <Layers className="h-2.5 w-2.5" />}
-      {kind}
-    </span>
   );
 }
